@@ -1,0 +1,16 @@
+# Copy to settings.tfvars, which git ignores. No secrets belong here.
+image       = "" # <image_repository output>:<tag>; leave empty for the first run
+admin_email = ""
+aws_region  = "ap-south-1"
+
+# app_name           = "pitstop"
+# environment        = "production"
+# domain             = ""
+# auth_mode          = "google" # or "oidc", with the two below
+# oidc_issuer        = ""
+# oidc_provider_name = ""
+# enable_web         = true
+# enable_bots        = false
+# enable_sweep       = false
+# enable_email       = false
+# cpu_architecture   = "X86_64"

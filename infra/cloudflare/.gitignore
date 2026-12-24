@@ -1,0 +1,6 @@
+node_modules/
+.wrangler/
+# Private to one deployment. No secret belongs in either, but be safe.
+settings.env
+.dev.vars*
+.env*
