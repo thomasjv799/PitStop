@@ -132,6 +132,14 @@ def test_dev_mode_signs_in_and_out(client):
     assert client.get("/", follow_redirects=False).status_code == 303
 
 
+def test_a_dev_session_is_not_an_administrator_after_switching_to_google(client, monkeypatch):
+    """The session secret is usually kept, so the old cookie still verifies."""
+    client.post("/login")
+    monkeypatch.setattr("web.auth.settings.auth_mode", "google")
+    response = client.get("/admin/users", follow_redirects=False)
+    assert (response.status_code, response.headers["location"]) == (303, "/login")
+
+
 # ── the approval gate ────────────────────────────────────────────────────
 
 

@@ -40,10 +40,22 @@ Three parts with genuinely different shapes, so three homes:
 | --- | --- | --- |
 | Web app (`web/`) | **Vercel** — [docs/deploy-vercel.md](docs/deploy-vercel.md) | Request/response |
 | Reminder sweep (`cron/`) | **GitHub Actions**, daily 07:00 IST | Scheduled, short-lived |
-| Discord + Telegram bots (`bot/`) | **A process host** — see [#17](https://github.com/thomasjv799/PitStop/issues/17) | They hold open connections; a serverless function is killed between requests |
+| Discord + Telegram bots (`bot/`) | **A process host**: any target in [infra/](infra/README.md) | They hold open connections; a serverless function is killed between requests |
 
 All three read the same Supabase Postgres, so they stay in step wherever they
 run.
+
+**Or run it somewhere else.** One container image holds all three parts, and
+`infra/` deploys it to your own machine, AWS or Cloudflare with the same
+settings:
+
+```bash
+make -C infra init TARGET=selfhosted     # then fill in infra/selfhosted/.env
+make -C infra deploy TARGET=selfhosted
+```
+
+[infra/README.md](infra/README.md) compares the targets and explains how to move
+between them.
 
 ---
 
@@ -138,6 +150,7 @@ utils/
   redact.py            Keeps identifying data out of logs
   env.py               Environment reading that survives blank values
 api/index.py           Vercel ASGI entrypoint
+infra/                 Deploy to aws, cloudflare or selfhosted; one Makefile
 scripts/check_db.py    Validate DATABASE_URI before trusting it
 main.py                Entrypoint — starts the bots
 ```

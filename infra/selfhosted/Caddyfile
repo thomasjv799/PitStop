@@ -1,0 +1,12 @@
+{
+	admin off
+	persist_config off
+}
+
+# A domain gets a certificate and a redirect from http on its own. Without one
+# this is a plain http address on this machine. run.sh decides which.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+	# Caddy replaces any X-Forwarded-* a visitor sends with the real values.
+	reverse_proxy web:8000
+}
