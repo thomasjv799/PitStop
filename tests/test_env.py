@@ -223,6 +223,8 @@ def test_an_unknown_mode_is_an_error_and_not_a_provider(mock_env, monkeypatch):
     monkeypatch.setenv("AUTH_MODE", "gogle")
     settings = mock_env.Settings()
     assert any("not one of" in e for e in settings.config_errors)
+    # Every visitor is shown these. Names only: the value may be a stray secret.
+    assert "gogle" not in " ".join(settings.config_errors)
     assert not settings.is_oidc and not settings.mock_sso_active
 
 

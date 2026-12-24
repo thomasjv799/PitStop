@@ -899,6 +899,8 @@ def test_the_dashboard_says_when_the_last_sweep_failed(signed_in):
 
 @pytest.mark.parametrize("run", [
     None, {"status": "unknown"}, RuntimeError("history unavailable"), _run(1),
+    # The history table is shared; a time without a zone cannot be compared.
+    {"started_at": datetime(2020, 1, 1), "status": "ok", "error_text": None},
 ])
 def test_the_dashboard_stays_quiet_otherwise(signed_in, run):
     body = _dashboard_with_run(signed_in, run)

@@ -146,9 +146,10 @@ class Settings:
         self.session_secret = secret
 
         if self.auth_mode not in ("dev", "google", "oidc", "mock"):
+            # The value stays out of it: this list is served to every visitor,
+            # and a secret pasted into the wrong box would be too.
             self.config_errors.append(
-                f"AUTH_MODE={self.auth_mode!r} is not one of: "
-                "dev, google, oidc, mock"
+                "AUTH_MODE is not one of: dev, google, oidc, mock"
             )
         if self.auth_mode == "mock" and not self.allow_mock_sso:
             self.config_errors.append(

@@ -151,12 +151,12 @@ def _sweep_line() -> str:
 
 def _sweep_health() -> dict:
     """Never a reason for the dashboard to fail: not knowing shows nothing."""
+    now = datetime.now(timezone.utc)
     try:
-        run = db.get_last_sweep_run()
+        return service.sweep_health(db.get_last_sweep_run(), now)
     except Exception as exc:
         logger.warning("could not read sweep history (%s)", type(exc).__name__)
-        run = None
-    return service.sweep_health(run, datetime.now(timezone.utc))
+        return service.sweep_health(None, now)
 
 
 def _nav_for(user: dict) -> tuple[tuple[str, str, str], ...]:
