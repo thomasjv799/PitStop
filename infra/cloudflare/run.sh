@@ -110,12 +110,14 @@ case "$goal" in
     # only makes Wrangler say so. Look first, while everything still exists, and
     # carry on if the Worker is already gone, so a second run can finish the job.
     ids="$(container_ids)" || die "could not list the containers, so nothing was destroyed"
+    # The list is one page long, so finding nothing is not proof on a big account.
+    [ -n "$ids" ] || echo "cloudflare: no container named $(render name) was found. Check with 'npx wrangler containers list'; one left behind keeps costing money" >&2
     left=""
     wrangler delete -c "$config" --force || left=" the Worker"
     for id in $ids; do
       wrangler containers delete "$id" -c "$config" </dev/null || left="$left container $id"
     done
-    [ -z "$left" ] || die "could not delete:$left. Containers left behind keep costing money"
+    [ -z "$left" ] || die "could not delete:$left. A container left behind keeps costing money"
     ;;
   output)
     render output

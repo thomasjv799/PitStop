@@ -51,7 +51,7 @@ test("a blank value counts as absent", () => {
 });
 
 /** Runs run.sh in a copy of this folder, with a stand-in that records what Wrangler is asked to do. */
-function runScript(t, goal, { env = {}, file = "", failing = "nothing" } = {}) {
+function runScript(t, goal, { env = {}, file = "", failing = "nothing", ours = "pitstop-production" } = {}) {
   const folder = mkdtempSync(join(tmpdir(), "pitstop-"));
   t.after(() => rmSync(folder, { recursive: true }));
   for (const name of ["run.sh", "render.mjs", "src", "wrangler.base.jsonc", "package-lock.json"]) {
@@ -60,7 +60,7 @@ function runScript(t, goal, { env = {}, file = "", failing = "nothing" } = {}) {
   mkdirSync(join(folder, "node_modules/.bin"), { recursive: true });
   writeFileSync(join(folder, "node_modules/.package-lock.json"), "{}");
   writeFileSync(join(folder, "settings.env"), file);
-  const containers = [{ id: "ours", name: "pitstop-production" }, { id: "theirs", name: "other" }];
+  const containers = [{ id: "ours", name: ours }, { id: "theirs", name: "other" }];
   writeFileSync(
     join(folder, "node_modules/.bin/wrangler"),
     `#!/bin/sh
@@ -95,6 +95,12 @@ test("destroy touches nothing when it cannot see the containers", (t) => {
   const { status, calls } = runScript(t, "destroy", { env, failing: "containers list" });
   assert.equal(status, 1);
   assert.doesNotMatch(calls, /delete/);
+});
+
+test("destroy says so when it finds no container of its own", (t) => {
+  const { stderr, calls } = runScript(t, "destroy", { env: { ...MINIMUM, CONFIRM: "cloudflare" }, ours: "another" });
+  assert.match(stderr, /no container named pitstop-production was found/);
+  assert.doesNotMatch(calls, /containers delete/);
 });
 
 test("a container that would not go is reported", (t) => {
