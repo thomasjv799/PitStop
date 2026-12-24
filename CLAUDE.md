@@ -27,6 +27,7 @@ utils/
   notify.py          notify(msg, platform, chat_id) — routes to Telegram or Discord
 web/
   app.py             FastAPI routes — pages, actions, admin
+  pages.py           What routes share: page(), back(), load_fleet(), templates
   auth.py            AUTH_MODE=dev|google|oidc|mock; sign-in + the approval gate
   sso_mock.py        The dummy identity provider behind AUTH_MODE=mock
   config.py          DOCUMENTS, REMINDER_OFFSETS, SNOOZE_OPTIONS, NAV, Settings
