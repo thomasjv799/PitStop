@@ -6,8 +6,6 @@ are yours to set:
     uvicorn web.app:app --host 0.0.0.0 --port 8000 --proxy-headers
 """
 
-import os
-
 import uvicorn
 from dotenv import load_dotenv
 

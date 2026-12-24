@@ -34,7 +34,8 @@ def main() -> int:
     parsed = urlparse(dsn)
     host, port = parsed.hostname or "?", parsed.port or 5432
     print(f"       host {host}")
-    print(f"       port {port}  ({'session pooler' if port == 5432 else 'transaction pooler' if port == 6543 else 'non-standard'})")
+    kind = {5432: "session pooler", 6543: "transaction pooler"}.get(port, "non-standard")
+    print(f"       port {port}  ({kind})")
     print(f"       user {parsed.username or '?'}")
     print(f"       db   {parsed.path.lstrip('/') or '?'}")
     print()

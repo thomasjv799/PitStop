@@ -1,11 +1,12 @@
-import pytest
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 
 def test_ai_provider_abc_cannot_be_instantiated():
     from ai.base import AIProvider
     with pytest.raises(TypeError):
-        AIProvider()
+        AIProvider()  # pylint: disable=abstract-class-instantiated
 
 
 def test_groq_provider_generate_text(monkeypatch):
@@ -50,7 +51,10 @@ def test_groq_provider_returns_tool_calls(monkeypatch):
     mock_response.usage.completion_tokens = 8
     mock_client.chat.completions.create.return_value = mock_response
     provider._client = mock_client
-    result = provider.chat_with_tools([{"role": "user", "content": "list all"}], [{"type": "function", "function": {"name": "query_vehicles"}}])
+    result = provider.chat_with_tools(
+        [{"role": "user", "content": "list all"}],
+        [{"type": "function", "function": {"name": "query_vehicles"}}],
+    )
     assert "tool_calls" in result
     assert result["tool_calls"][0] == {"name": "query_vehicles", "arguments": {"filter": "all"}}
 
@@ -99,7 +103,8 @@ def test_run_graph_executes_tool(mock_dispatch, mock_sum, mock_save, mock_ctx, m
     from ai.graph import run_graph
     provider = MagicMock()
     provider.chat_with_tools.side_effect = [
-        {"tool_calls": [{"name": "query_vehicles", "arguments": {"filter": "by_nickname", "value": "Honda"}}]},
+        {"tool_calls": [{"name": "query_vehicles",
+                         "arguments": {"filter": "by_nickname", "value": "Honda"}}]},
         {"text": "Honda Highness insurance expires 2027-02-18."},
     ]
     mock_prov.return_value = provider

@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 SESSION_KEY = "user"
 
-_oauth = None
+_oauth = None  # pylint: disable=invalid-name
 
 
 def oauth():

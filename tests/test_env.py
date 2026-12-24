@@ -118,7 +118,7 @@ def test_blank_database_uri_is_refused_not_sent_to_psycopg2(monkeypatch):
     """An empty DSN makes psycopg2 fall back to a local Unix socket and fail
     with 'No such file or directory', which reads like a broken server rather
     than an unset variable. This is what the Vercel deploy actually hit."""
-    import db.client as client
+    from db import client
 
     monkeypatch.setenv("DATABASE_URI", "")
     monkeypatch.setattr(client, "_POOL", None)
@@ -127,7 +127,7 @@ def test_blank_database_uri_is_refused_not_sent_to_psycopg2(monkeypatch):
 
 
 def test_missing_database_uri_is_refused_too(monkeypatch):
-    import db.client as client
+    from db import client
 
     monkeypatch.delenv("DATABASE_URI", raising=False)
     monkeypatch.setattr(client, "_POOL", None)

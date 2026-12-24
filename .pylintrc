@@ -1,0 +1,40 @@
+# Only deliberate conventions are switched off here. A real finding gets fixed.
+[MAIN]
+jobs=0
+ignore-paths=^infra/.*$
+
+[MESSAGES CONTROL]
+disable=
+    # Names and tests carry the meaning; docstrings are written where they add to it.
+    missing-module-docstring,
+    missing-class-docstring,
+    missing-function-docstring,
+    # Heavy or optional imports are deferred on purpose (serverless cold starts).
+    import-outside-toplevel,
+    # Pytest fixtures are requested by name, and patched arguments go unread.
+    redefined-outer-name,
+    unused-argument,
+    # Tests, and the job log, reach for module internals knowingly.
+    protected-access,
+    # Edges that must not take the caller down: notifications, logging, the sweep.
+    broad-exception-caught,
+    # The lazily created pool, OAuth client and graph.
+    global-statement,
+    # Six small tables of labels are clearer repeated than shared.
+    duplicate-code,
+    # `== []` in a test also asserts the type, which `not x` does not.
+    use-implicit-booleaness-not-comparison,
+    too-few-public-methods
+
+[FORMAT]
+max-line-length=110
+
+[DESIGN]
+max-args=9
+max-positional-arguments=9
+max-locals=20
+max-attributes=24
+
+[TYPECHECK]
+# Generated at runtime from the SQLSTATE table.
+generated-members=psycopg2.errors.*,errors.UniqueViolation,pgerrors.*

@@ -1,7 +1,8 @@
 import os
-import pytest
+from datetime import date
+
 import psycopg2
-from datetime import date, timedelta
+import pytest
 
 pytestmark = pytest.mark.integration
 
@@ -120,4 +121,3 @@ def test_chat_save_and_retrieve():
     assert ctx["messages"][0]["role"] == "user"
     assert ctx["messages"][1]["role"] == "assistant"
     _clean_chat(uid)
-

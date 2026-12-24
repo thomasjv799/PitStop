@@ -7,3 +7,17 @@ __pycache__/
 .DS_Store
 .venv/
 venv/
+
+# Terraform. Lock files (.terraform.lock.hcl) are committed on purpose.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# Infrastructure config that *.json above would otherwise hide.
+!infra/**/*.json
+infra/**/node_modules/
+infra/**/.wrangler/
