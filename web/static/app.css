@@ -10,13 +10,16 @@
 }
 .skip-link:not(:focus) { transform: translateY(-5rem); }
 
-.shell { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100dvh; }
+/* The insets matter here too: a large phone on its side is wide enough for the
+   sidebar, and has its notch on the left. */
+.shell { display: grid; grid-template-columns: calc(15rem + env(safe-area-inset-left)) minmax(0, 1fr); min-height: 100dvh; }
 .shell-main { min-width: 0; }
 
 .sidebar {
   position: sticky; top: 0; height: 100dvh; overflow-y: auto;
   display: flex; flex-direction: column; gap: var(--sp-5);
-  padding: var(--sp-5) var(--sp-3) var(--sp-3);
+  padding: var(--sp-5) var(--sp-3) max(var(--sp-3), env(safe-area-inset-bottom))
+           calc(var(--sp-3) + env(safe-area-inset-left));
   background: var(--material); -webkit-backdrop-filter: var(--material-blur); backdrop-filter: var(--material-blur);
   border-right: 1px solid var(--line);
 }
@@ -66,7 +69,7 @@
 
 .topbar, .tabbar { display: none; }
 
-.page { width: 100%; max-width: 74rem; margin: 0 auto; padding: var(--sp-8) var(--sp-8) var(--sp-12); }
+.page { width: 100%; max-width: 74rem; margin: 0 auto; padding: var(--sp-8) max(var(--sp-8), env(safe-area-inset-right)) var(--sp-12) var(--sp-8); }
 
 @media (max-width: 900px) {
   .shell { display: block; }
@@ -201,7 +204,7 @@ td > .doc:focus-visible { outline-offset: -3px; }
 .tl-axis { padding: var(--sp-4) var(--sp-5) var(--sp-3); }
 .tl-axis .rail { height: 1rem; }
 .tl-row { padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--line); }
-.tl-label { padding-right: var(--sp-4); text-decoration: none; }
+.tl-label { min-width: 0; padding-right: var(--sp-4); text-decoration: none; overflow-wrap: anywhere; }
 .rail { position: relative; }
 .tick {
   position: absolute; top: 0; transform: translateX(-50%);
