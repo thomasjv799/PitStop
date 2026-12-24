@@ -1,6 +1,6 @@
 // Turns the shared settings into a Wrangler config.
 //   node render.mjs          write .wrangler/pitstop/wrangler.json
-//   node render.mjs sample   the same with made-up settings and everything on
+//   node render.mjs sample   the same in .wrangler/sample, with made-up settings
 //   node render.mjs output   print the shared outputs
 //   node render.mjs url | email | secrets   print one of them
 
@@ -141,7 +141,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     else if (what === "email") console.log(settings.adminEmail);
     else if (what === "secrets") console.log(secretsFor(settings).join("\n"));
     else {
-      const folder = new URL(".wrangler/pitstop/", HERE);
+      // Kept apart, so a check never replaces the config of a real deployment.
+      const folder = new URL(what === "sample" ? ".wrangler/sample/" : ".wrangler/pitstop/", HERE);
       mkdirSync(folder, { recursive: true });
       const config = render(readBase(), settings, "../../");
       writeFileSync(new URL("wrangler.json", folder), `${JSON.stringify(config, null, 2)}\n`);

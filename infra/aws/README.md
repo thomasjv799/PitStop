@@ -189,6 +189,8 @@ No AWS account was available. What did run:
 Still unproven:
 
 - creating anything: Express Mode, the network, the roles or the schedule
+- whether a second `plan` is empty. No security group is set for web, because ECS
+  makes its own; the provider may show that as a change each time
 - that these permissions are enough in practice, and are not too narrow
 - the sign-in callback through the real load balancer
 - `./run.sh secrets`, the custom domain steps, the S3 state, and how rollback behaves

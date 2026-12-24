@@ -66,7 +66,7 @@ case "$goal" in
     # Bundles and checks the config with made-up settings. An image already in
     # Cloudflare's registry needs no Docker, and --dry-run needs no account.
     render sample
-    wrangler deploy -c "$config" --dry-run --outdir .wrangler/pitstop/out
+    wrangler deploy -c .wrangler/sample/wrangler.json --dry-run --outdir .wrangler/sample/out
     ;;
   plan)
     packages

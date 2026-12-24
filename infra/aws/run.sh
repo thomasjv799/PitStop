@@ -148,9 +148,11 @@ case "$goal" in
     terraform destroy -auto-approve "${settings[@]}"
     ;;
   output)
+    init >/dev/null # state may be elsewhere, and this may be a fresh checkout
     terraform output
     ;;
   status)
+    init >/dev/null
     # With no state this prints a warning and exits 0, hence the comparison.
     [ "$(terraform output -raw target 2>/dev/null)" = "aws" ] || die "nothing is deployed from here"
     url="$(terraform output -raw web_url)"
