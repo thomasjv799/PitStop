@@ -100,7 +100,8 @@ leave the slash off `OIDC_ISSUER` and the check still passes.
 | `name` | Shown in the app. Optional |
 
 `openid email profile` is the default scope list and covers all four. If the ID
-token has no `email`, PitStop asks the provider's userinfo endpoint.
+token has no `email`, or does not say whether it is verified, PitStop asks the
+provider's userinfo endpoint.
 
 A missing `email_verified` is accepted only from Google. From anyone else it
 counts as unverified. The person can still sign in, but lands in the waiting
@@ -108,8 +109,8 @@ room even if their address is `ADMIN_EMAIL`.
 
 ### Notes for each provider
 
-**Okta.** With the authorization code flow Okta can leave `email` out of the ID
-token and return it from userinfo instead. PitStop handles that. If you use a
+**Okta.** With the authorization code flow Okta can leave claims out of the ID
+token and return them from userinfo instead, which is why PitStop looks there. If you use a
 custom authorization server, make sure its access policy covers this app.
 
 **Entra ID.** Use your tenant ID. `common` and `organizations` do not work here:

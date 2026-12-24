@@ -290,6 +290,18 @@ def test_an_address_missing_from_the_token_is_read_from_userinfo(provider):
     assert provider({"sub": "new"}, userinfo=full) == "/"
 
 
+@pytest.mark.parametrize("claim, userinfo, lands", [
+    ({}, {"sub": "new", "email": OWNER, "email_verified": True}, "/"),
+    ({}, {"sub": "new", "email": OWNER}, "/pending"),              # Entra ID
+    ({}, {"sub": "other", "email": OWNER, "email_verified": True}, "/pending"),
+    ({"email_verified": False},
+     {"sub": "new", "email": OWNER, "email_verified": True}, "/pending"),
+])
+def test_a_token_that_does_not_say_verified_is_checked_with_userinfo(
+        provider, claim, userinfo, lands):
+    assert provider({"sub": "new", "email": OWNER, **claim}, userinfo=userinfo) == lands
+
+
 def test_userinfo_about_somebody_else_is_ignored(provider):
     other = {"sub": "other", "email": OWNER, "email_verified": True}
     assert provider({"sub": "new"}, userinfo=other) == "/pending"

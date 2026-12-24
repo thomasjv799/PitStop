@@ -192,12 +192,13 @@ def email_is_verified(claims: Mapping[str, Any]) -> bool:
 
 
 async def _with_email(client, token, claims: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Fill in an address the ID token left out.
+    """Fill in what the ID token left out: the address, or whether it is verified.
 
     Okta may issue a "thin" ID token beside an access token, and expects the
     rest to be read from userinfo. A response about anybody else is ignored.
     """
-    if claims.get("email"):
+    vouched = "email_verified" in claims or settings.issuer_is_google
+    if claims.get("email") and vouched:
         return claims
     try:
         extra = await client.userinfo(token=token)
