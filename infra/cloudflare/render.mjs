@@ -2,7 +2,7 @@
 //   node render.mjs          write .wrangler/pitstop/wrangler.json
 //   node render.mjs sample   the same in .wrangler/sample, with made-up settings
 //   node render.mjs output   print the shared outputs
-//   node render.mjs url | email | secrets   print one of them
+//   node render.mjs name | url | email | secrets   print one of them
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,7 @@ const MANAGED_IMAGE = /^registry\.cloudflare\.com\/[^/]+\/.+@sha256:[0-9a-f]{64}
 export function readSettings(env) {
   const problems = [];
   const text = (name, fallback = "") =>
-    (env[name] ?? env[`TF_VAR_${name.toLowerCase()}`] ?? "").trim() || fallback;
+    env[name]?.trim() || env[`TF_VAR_${name.toLowerCase()}`]?.trim() || fallback;
   const flag = (name, fallback) => {
     const value = text(name, String(fallback)).toLowerCase();
     if (["true", "1", "yes", "on"].includes(value)) return true;
@@ -137,6 +137,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const what = process.argv[2];
     const settings = readSettings(what === "sample" ? SAMPLE : process.env);
     if (what === "output") console.log(JSON.stringify(outputs(settings), null, 2));
+    else if (what === "name") console.log(settings.name);
     else if (what === "url") console.log(outputs(settings).web_url);
     else if (what === "email") console.log(settings.adminEmail);
     else if (what === "secrets") console.log(secretsFor(settings).join("\n"));

@@ -78,11 +78,12 @@ check_login() {
 # ECS only finds a missing parameter when a task fails to start. Asks which
 # names are invalid; no value is decrypted or printed.
 check_secrets() {
-  local region name missing=""
+  local region name invalid missing=""
   region="$(evaluate var.aws_region)"
   for name in $(evaluate 'join(" ", local.required_parameters)'); do
-    [ -z "$(aws ssm get-parameters --region "$region" --names "$name" \
-      --query 'InvalidParameters' --output text)" ] || missing="$missing $name"
+    invalid="$(aws ssm get-parameters --region "$region" --names "$name" \
+      --query 'InvalidParameters' --output text)" || die "could not check whether $name exists; see above"
+    [ -z "$invalid" ] || missing="$missing $name"
   done
   [ -z "$missing" ] || die "these parameters do not exist yet:$missing. Run ./run.sh secrets"
 }

@@ -26,6 +26,11 @@ node -e 'const [a, b] = process.versions.node.split("."); process.exit(a > 22 ||
 
 file=/dev/null
 [ -f settings.env ] && file=settings.env
+# A blank variable, common in CI, must not hide what the file says.
+for name in APP_NAME ENVIRONMENT DOMAIN IMAGE AUTH_MODE ADMIN_EMAIL OIDC_ISSUER \
+  OIDC_PROVIDER_NAME WORKERS_SUBDOMAIN ENABLE_WEB ENABLE_BOTS ENABLE_SWEEP; do
+  [ -n "${!name:-}" ] || unset "$name"
+done
 render() { node --disable-warning=ExperimentalWarning --env-file="$file" render.mjs "$@"; }
 wrangler() { ./node_modules/.bin/wrangler "$@"; }
 
@@ -45,6 +50,13 @@ check_login() {
 # config but hides those, and a deploy log may be public.
 deploy() {
   wrangler deploy -c "$config" --var "ADMIN_EMAIL:$(render email)" "$@"
+}
+
+# The ids of this deployment's containers, found by name.
+container_ids() {
+  wrangler containers list -c "$config" --json </dev/null |
+    node -e 'const all = JSON.parse(require("fs").readFileSync(0, "utf8"));
+      for (const { id, name } of all) if (name === process.argv[1]) console.log(id);' "$(render name)"
 }
 
 case "$goal" in
@@ -94,7 +106,16 @@ case "$goal" in
     packages
     render
     check_login
-    wrangler delete -c "$config" --force
+    # Deleting the Worker leaves its containers running and billed, and --force
+    # only makes Wrangler say so. Look first, while everything still exists, and
+    # carry on if the Worker is already gone, so a second run can finish the job.
+    ids="$(container_ids)" || die "could not list the containers, so nothing was destroyed"
+    left=""
+    wrangler delete -c "$config" --force || left=" the Worker"
+    for id in $ids; do
+      wrangler containers delete "$id" -c "$config" </dev/null || left="$left container $id"
+    done
+    [ -z "$left" ] || die "could not delete:$left. Containers left behind keep costing money"
     ;;
   output)
     render output
@@ -104,6 +125,7 @@ case "$goal" in
     render
     check_login
     wrangler deployments status -c "$config" || die "nothing is deployed"
+    case "$(render output)" in *'"web"'*) ;; *) exit 0 ;; esac
     url="$(render url)"
     [ -n "$url" ] || die "the address is unknown. Set DOMAIN or WORKERS_SUBDOMAIN"
     # /healthz answers 200 even when misconfigured, so read what it says. This

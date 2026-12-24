@@ -140,6 +140,15 @@ run "secrets_are_references_only" {
     error_message = "Every task secret must be a parameter ARN."
   }
   assert {
+    condition = toset([
+      for secret in aws_ecs_express_gateway_service.web[0].primary_container[0].secret : secret.value_from
+      ]) == toset([
+      for name in ["DATABASE_URI", "SESSION_SECRET", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"] :
+      "arn:aws:ssm:ap-south-1:123456789012:parameter/pitstop/production/${name}"
+    ])
+    error_message = "The web app must get its four secrets, as parameter ARNs."
+  }
+  assert {
     condition = length(setintersection(
       toset(nonsensitive(keys(local.web_environment))),
       toset([for name in output.secret_parameters : basename(name)]),

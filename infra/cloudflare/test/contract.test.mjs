@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { outputs, readBase, readSettings, render, secretsFor } from "../render.mjs";
 import { forContainer } from "../src/forward.ts";
@@ -44,6 +47,72 @@ test("a blank value counts as absent", () => {
   const settings = readSettings({ ...MINIMUM, AUTH_MODE: "", ENABLE_BOTS: " " });
   assert.equal(settings.authMode, "google");
   assert.equal(settings.bots, false);
+  assert.equal(readSettings({ ...MINIMUM, DOMAIN: "", TF_VAR_domain: "a.demo.example" }).domain, "a.demo.example");
+});
+
+/** Runs run.sh in a copy of this folder, with a stand-in that records what Wrangler is asked to do. */
+function runScript(t, goal, { env = {}, file = "", failing = "nothing" } = {}) {
+  const folder = mkdtempSync(join(tmpdir(), "pitstop-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  for (const name of ["run.sh", "render.mjs", "src", "wrangler.base.jsonc", "package-lock.json"]) {
+    cpSync(new URL(`../${name}`, import.meta.url), join(folder, name), { recursive: true });
+  }
+  mkdirSync(join(folder, "node_modules/.bin"), { recursive: true });
+  writeFileSync(join(folder, "node_modules/.package-lock.json"), "{}");
+  writeFileSync(join(folder, "settings.env"), file);
+  const containers = [{ id: "ours", name: "pitstop-production" }, { id: "theirs", name: "other" }];
+  writeFileSync(
+    join(folder, "node_modules/.bin/wrangler"),
+    `#!/bin/sh
+echo "$*" >>calls
+case "$*" in *"${failing}"*) exit 1 ;; "containers list"*) echo '${JSON.stringify(containers)}' ;; esac
+`,
+    { mode: 0o755 },
+  );
+  const { status, stdout, stderr } = spawnSync("bash", [join(folder, "run.sh"), goal], {
+    env: { PATH: process.env.PATH, ...env },
+    encoding: "utf8",
+  });
+  let calls = "";
+  try {
+    calls = readFileSync(join(folder, "calls"), "utf8");
+  } catch {
+    // Wrangler was never asked for anything.
+  }
+  return { status, stdout, stderr, calls };
+}
+
+test("destroy also deletes this deployment's containers, which Wrangler leaves billed", (t) => {
+  const { status, calls } = runScript(t, "destroy", { env: { ...MINIMUM, CONFIRM: "cloudflare" } });
+  assert.equal(status, 0);
+  assert.match(calls, /^delete /m);
+  assert.match(calls, /^containers delete ours /m);
+  assert.doesNotMatch(calls, /theirs/);
+});
+
+test("destroy touches nothing when it cannot see the containers", (t) => {
+  const env = { ...MINIMUM, CONFIRM: "cloudflare" };
+  const { status, calls } = runScript(t, "destroy", { env, failing: "containers list" });
+  assert.equal(status, 1);
+  assert.doesNotMatch(calls, /delete/);
+});
+
+test("a container that would not go is reported", (t) => {
+  const env = { ...MINIMUM, CONFIRM: "cloudflare" };
+  const { status, stderr } = runScript(t, "destroy", { env, failing: "containers delete" });
+  assert.equal(status, 1);
+  assert.match(stderr, /could not delete: container ours/);
+});
+
+test("status with the web app off is not a failure", (t) => {
+  const { status, stderr } = runScript(t, "status", { env: { ...MINIMUM, ENABLE_WEB: "false", ENABLE_BOTS: "true" } });
+  assert.equal(status, 0, stderr);
+});
+
+test("a blank variable does not hide the settings file", (t) => {
+  const file = "IMAGE=a:b\nADMIN_EMAIL=owner@demo.example\nDOMAIN=fleet.demo.example\n";
+  const { stdout, stderr } = runScript(t, "output", { file, env: { IMAGE: "", DOMAIN: "" } });
+  assert.match(stdout, /https:\/\/fleet\.demo\.example/, stderr);
 });
 
 test("secrets are named, never carried", () => {

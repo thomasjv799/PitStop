@@ -48,7 +48,7 @@ in December 2026; **check current pricing**.
 | Item | About |
 | --- | --- |
 | Workers Paid plan, required | $5 |
-| Web, an hour a day | included in the plan |
+| Web, an hour a day | cents beyond what the plan includes |
 | Bots, always on | $7 to $10 |
 | Sweep, a minute a day | included |
 
@@ -119,8 +119,9 @@ Set `IMAGE` to the previous reference and run `./run.sh deploy`. For the quicker
 `npx wrangler rollback -c .wrangler/pitstop/wrangler.json`, the old image must
 still be in the registry. Database migrations are separate and do not roll back.
 
-`./run.sh destroy` deletes the Worker, its containers and its secrets. Images
-stay; remove them with `npx wrangler containers images delete`.
+`./run.sh destroy` deletes the Worker, its secrets and its containers. Wrangler
+alone leaves the containers running and billed, so check with
+`npx wrangler containers list` afterwards. Images stay; remove them with `npx wrangler containers images delete`.
 
 ## Trust and headers
 
