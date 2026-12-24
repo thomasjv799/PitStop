@@ -2,25 +2,29 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{% block title %}PitStop{% endblock %}</title>
+{# The browser's own chrome, matched to --bg in theme.css. #}
+<meta name="theme-color" content="#f3f4f6" media="(prefers-color-scheme: light)" data-own="#f3f4f6">
+<meta name="theme-color" content="#0e1013" media="(prefers-color-scheme: dark)" data-own="#0e1013">
 <script>
 // Applied before first paint so a dark-theme viewer never sees a white flash.
-// No stored choice means "follow the OS", which the CSS handles on its own.
-(function () {
-  try {
-    var t = localStorage.getItem("pitstop-theme");
-    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
-  } catch (e) {}
-})();
+// No choice means "follow the OS", which the CSS and the metas above handle.
+// The metas only know about the OS, so a chosen theme overwrites both.
+// app.js calls this again when the viewer picks a theme.
+window.applyTheme = function (choice) {
+  var root = document.documentElement;
+  var chosen = { light: "#f3f4f6", dark: "#0e1013" }[choice];
+  if (chosen) root.dataset.theme = choice; else delete root.dataset.theme;
+  document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
+    m.content = chosen || m.dataset.own;
+  });
+};
+try { window.applyTheme(localStorage.getItem("pitstop-theme")); } catch (e) {}
 </script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="{{ url_for('static', path='theme.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', path='workspace.css') }}">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2.2' stroke-linecap='round'><circle cx='12' cy='12' r='9'/><path d='M12 12V7M12 12l4 2.5'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f4fbf' stroke-width='2.2' stroke-linecap='round'><circle cx='12' cy='12' r='9'/><path d='M12 12V7M12 12l4 2.5'/></svg>">
 </head>
 <body>
 {% block body %}{% endblock %}

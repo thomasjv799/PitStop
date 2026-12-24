@@ -4,11 +4,12 @@ Every write goes through db/client.py — the same helpers the bot's tools
 call — so the web tier adds no second way to change a vehicle.
 """
 
+import html
 import logging
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -47,6 +48,31 @@ app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 app.include_router(sso_mock.router)
 
 
+def _plain_page(title: str, body: str) -> HTMLResponse:
+    """A 503 with its styles inline: when the app cannot serve, neither the
+    templates nor the stylesheet can be relied on. `body` must be escaped."""
+    return HTMLResponse(
+        "<!doctype html><html lang=en><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width, initial-scale=1'>"
+        f"<title>{html.escape(title)} · PitStop</title>"
+        "<style>:root{color-scheme:light dark;--text:#14171c;--muted:#535a66;"
+        "--bg:#f3f4f6;--panel:#fff;--line:#d5d8de}"
+        "@media (prefers-color-scheme: dark){:root{--text:#eceef1;--muted:#a9afb9;"
+        "--bg:#0e1013;--panel:#17191d;--line:#3a3e46}}"
+        "body{font:1rem/1.6 -apple-system,system-ui,'Segoe UI',Roboto,sans-serif;"
+        "max-width:42rem;margin:0 auto;padding:12vh 1.5rem 3rem;"
+        "color:var(--text);background:var(--bg)}"
+        "h1{font-size:1.5rem;line-height:1.2;letter-spacing:-.015em;margin:0 0 .5rem}"
+        "p{color:var(--muted)}li{margin:.5rem 0}"
+        "code,pre{font:.875rem/1.5 ui-monospace,Menlo,Consolas,monospace;"
+        "overflow-wrap:anywhere}"
+        "pre{white-space:pre-wrap;padding:1rem;border:1px solid var(--line);"
+        "border-radius:10px;background:var(--panel)}</style>"
+        f"<h1>{html.escape(title)}</h1>{body}</html>",
+        status_code=503,
+    )
+
+
 @app.middleware("http")
 async def _refuse_when_misconfigured(request: Request, call_next):
     """Serve a readable diagnosis instead of half-working.
@@ -57,21 +83,15 @@ async def _refuse_when_misconfigured(request: Request, call_next):
     something the browser tells you. Only variable *names* appear; never values.
     """
     if settings.config_errors and request.url.path != "/healthz":
-        items = "".join(f"<li><code>{e}</code></li>" for e in settings.config_errors)
-        return HTMLResponse(
-            "<!doctype html><meta charset=utf-8>"
-            "<title>PitStop — not configured</title>"
-            "<style>body{font:15px/1.6 system-ui,sans-serif;max-width:44rem;"
-            "margin:12vh auto;padding:0 1.5rem;color:#101828}"
-            "h1{font-size:20px;margin:0 0 .4rem}p{color:#667085}"
-            "li{margin:.5rem 0}code{background:#f4f5f8;padding:.15rem .4rem;"
-            "border-radius:4px;font-size:13px}</style>"
-            "<h1>PitStop is not configured</h1>"
+        items = "".join(
+            f"<li><code>{html.escape(e)}</code></li>" for e in settings.config_errors
+        )
+        return _plain_page(
+            "PitStop is not configured",
             "<p>The app started but is refusing to serve, because:</p>"
             f"<ul>{items}</ul>"
             "<p>Set these in your host's environment and redeploy — on Vercel, "
             "environment changes only apply to the <em>next</em> build.</p>",
-            status_code=503,
         )
     try:
         return await call_next(request)
@@ -81,23 +101,16 @@ async def _refuse_when_misconfigured(request: Request, call_next):
         # something the page can say itself. Narrow on purpose: a genuine bug
         # must still surface as a real error.
         logger.exception("database unavailable serving %s", request.url.path)
-        return HTMLResponse(
-            "<!doctype html><meta charset=utf-8>"
-            "<title>PitStop — database unavailable</title>"
-            "<style>body{font:15px/1.6 system-ui,sans-serif;max-width:44rem;"
-            "margin:12vh auto;padding:0 1.5rem;color:#101828}"
-            "h1{font-size:20px;margin:0 0 .4rem}p{color:#667085}"
-            "pre{background:#f4f5f8;padding:.8rem 1rem;border-radius:8px;"
-            "font-size:12.5px;white-space:pre-wrap;color:#b42318}</style>"
-            "<h1>Cannot reach the database</h1>"
+        return _plain_page(
+            "Cannot reach the database",
             "<p>The app is running, but the query failed:</p>"
-            f"<pre>{str(exc).strip() or exc.__class__.__name__}</pre>"
+            f"<pre>{html.escape(str(exc).strip() or exc.__class__.__name__)}</pre>"
             "<p>Check <code>DATABASE_URI</code>. A variable that exists but is "
             "<em>blank</em> counts as unset. On a host without IPv6 — GitHub "
             "Actions, Vercel — it must be a Supabase <em>pooler</em> URI; the "
             "direct <code>db.&lt;ref&gt;.supabase.co</code> host is IPv6-only.</p>",
-            status_code=503,
         )
+
 
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 templates.env.globals.update(
@@ -181,6 +194,8 @@ def _page(request: Request, name: str, active: str, *, user: dict, **context):
         "nav": _nav_for(user),
         "pending_badge": _pending_badge(user),
         "today_text": service.format_long_date(_today()),
+        # Every dialog posts this, so an action lands back where it started.
+        "back": service.safe_back(f"{quote(request.url.path)}?{request.url.query}"),
         **context,
     })
 
@@ -311,7 +326,7 @@ def timeline(request: Request, user: dict = Depends(auth.require_approved)):
         past=TIMELINE_PAST, future=TIMELINE_FUTURE,
         ticks=[
             {"label": f"−{TIMELINE_PAST}d", "left": 0},
-            {"label": "TODAY", "left": service.TODAY_POSITION, "is_today": True},
+            {"label": "Today", "left": service.TODAY_POSITION, "is_today": True},
             {"label": "+30d", "left": service.timeline_position(30)},
             {"label": "+60d", "left": service.timeline_position(60)},
             {"label": f"+{TIMELINE_FUTURE}d", "left": 100},
@@ -609,6 +624,7 @@ def healthz():
 
 
 def _back(to: str, *, notice: str = "", error: str = "") -> RedirectResponse:
+    to = service.safe_back(to)
     params = {k: v for k, v in (("notice", notice), ("error", error)) if v}
     sep = "&" if "?" in to else "?"
     url = f"{to}{sep}{urlencode(params)}" if params else to

@@ -1,96 +1,71 @@
 {% extends "_shell.html" %}
-{% from "_macros.html" import cellattrs %}
+{% from "_macros.html" import cellattrs, plate %}
+{% from "_icons.html" import icon %}
 {% block title %}Dashboard · PitStop{% endblock %}
 
 {% block main %}
 {% include "_sweep_notice.html" %}
 <div class="pagehead">
   <div>
-    <span class="eyebrow">YOUR FLEET, AT A GLANCE</span>
     <h1>{{ greeting }}</h1>
     <div class="sub">
-      {% if stats.attention %}
-        {{ stats.attention }} vehicle{{ '' if stats.attention == 1 else 's' }} need attention today
-      {% else %}Everything is in order today{% endif %}
-      · {{ today_text }}{% if sweep %} · {{ sweep }}{% endif %}
+      <span>{% if stats.attention %}
+        {{- stats.attention }} vehicle{{ ' needs' if stats.attention == 1 else 's need' }} attention
+      {%- else %}Everything is in order{% endif %} · {{ today_text }}</span>
     </div>
   </div>
   <div class="headactions">
-    <a class="btn" href="/fleet">Open fleet</a>
-    <a class="btn btn-primary" href="/vehicles/new">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-      Add vehicle
-    </a>
+    <a class="btn btn-primary" href="/vehicles/new">{{ icon("plus", 17) }}Add vehicle</a>
   </div>
 </div>
 
-<div class="tiles">
+<div class="card tiles">
   <a class="tile" href="/fleet"><b>{{ stats.total }}</b><span>vehicle{{ '' if stats.total == 1 else 's' }} tracked</span></a>
-  <a class="tile over" href="/fleet?scope=attention"><b>{{ stats.overdue }}</b><span>overdue</span></a>
-  <a class="tile soon" href="/fleet?scope=attention"><b>{{ stats.soon }}</b><span>due within {{ soon_days }} days</span></a>
-  <a class="tile ok" href="/timeline"><b>{{ stats.total - stats.attention }}</b><span>clear</span></a>
+  <a class="tile{{ ' over' if stats.overdue }}" href="/fleet?scope=attention"><b>{{ stats.overdue }}</b><span>overdue</span></a>
+  <a class="tile{{ ' soon' if stats.soon }}" href="/fleet?scope=attention"><b>{{ stats.soon }}</b><span>due within {{ soon_days }} days</span></a>
+  <a class="tile{{ ' ok' if stats.total - stats.attention }}" href="/timeline"><b>{{ stats.total - stats.attention }}</b><span>clear</span></a>
 </div>
 
-<div class="dashboard-layout">
-<div class="card queue">
+<div class="card list queue">
   <div class="card-head">
-    <h2>Needs attention <span class="count-chip">{{ queue | length }}</span></h2>
-    <span class="sub">{{ queue | length }} document{{ '' if queue | length == 1 else 's' }} · nearest expiry first</span>
+    <h2>Needs attention</h2>
+    <span class="sub">{{ queue | length }} document{{ '' if queue | length == 1 else 's' }}, nearest expiry first</span>
   </div>
 
-  {% if queue %}
-    {% for item in queue %}
-    <div class="qrow{% if item.status == 'snoozed' %} snoozed{% endif %}">
-      <span class="qdot {{ 'over' if item.status == 'overdue' else item.status }}">{{ item.days_text }}</span>
-      <div class="qmain">
-        <div class="qtop">
-          <a class="qname" href="/vehicles/{{ item.registration_number }}">{{ item.nickname }}</a>
-          <span class="vreg" style="display:inline">{{ item.registration_number }}</span>
-        </div>
-        <div class="qline t-{{ item.status }}">{{ item.headline }}</div>
-        <div class="qmeta">
-          {% if item.owner_name %}{{ item.owner_name }} · {% endif %}{{ item.long_date_text }}
-          {%- if item.status == 'snoozed' %}
-            {%- if item.snooze_reason %} · “{{ item.snooze_reason }}”{% endif %}
-            {%- if item.snooze_by %} · set by {{ item.snooze_by }}{% endif %}
-          {%- else %} · {{ item.reminders_sent }} of {{ item.reminders_total }} reminders sent
-            {%- if item.next_offset_date %} · next {{ item.next_offset_date }}{% endif %}
-          {%- endif %}
-        </div>
+  {% for item in queue %}
+  <div class="list-row">
+    <span class="badge qdays badge-{{ {'overdue': 'over', 'soon': 'soon'}.get(item.status, 'mute') }}">{{ item.days_text }}</span>
+    <div class="list-main">
+      <div class="qtop">
+        <a class="list-title" href="/vehicles/{{ item.registration_number }}">{{ item.nickname }}</a>
+        {{ plate(item.registration_number, "sm") }}
       </div>
-      <button type="button" class="btn btn-sm{% if item.status != 'snoozed' %} btn-primary{% endif %}"
-              {{ cellattrs(item, item.vehicle_id, item.registration_number, item.nickname) }}>
-        {% if item.status == 'snoozed' %}Unsnooze{% else %}Resolve{% endif %}
-      </button>
+      <div class="qline t-{{ item.status }}">{{ item.headline }}</div>
+      <div class="list-sub num">
+        {% if item.owner_name %}{{ item.owner_name }} · {% endif %}{{ item.long_date_text }}
+        {%- if item.status == 'snoozed' %}
+          {%- if item.snooze_reason %} · “{{ item.snooze_reason }}”{% endif %}
+          {%- if item.snooze_by %} · set by {{ item.snooze_by }}{% endif %}
+        {%- else %} · {{ item.reminders_sent }} of {{ item.reminders_total }} reminders sent
+          {%- if item.next_offset_date %} · next {{ item.next_offset_date }}{% endif %}
+        {%- endif %}
+      </div>
     </div>
-    {% endfor %}
+    <button type="button" class="btn btn-sm" aria-haspopup="dialog"
+            aria-label="{{ 'Unsnooze' if item.status == 'snoozed' else 'Resolve' }} {{ item.long_label }} for {{ item.nickname }}"
+            {{ cellattrs(item, item.vehicle_id, item.registration_number, item.nickname) }}>
+      {% if item.status == 'snoozed' %}Unsnooze{% else %}Resolve{% endif %}
+    </button>
+  </div>
   {% else %}
-    <div class="empty">
-      <h2>Nothing needs attention</h2>
-      <p>Every document is more than {{ soon_days }} days out.</p>
-    </div>
-  {% endif %}
+  <div class="empty">
+    {{ icon("check", 28) }}
+    <h2>Nothing needs attention</h2>
+    <p>Every document is more than {{ soon_days }} days out.</p>
+  </div>
+  {% endfor %}
 </div>
-<aside class="dashboard-aside">
-  <section class="card fleet-health">
-    <span class="eyebrow">FLEET READINESS</span>
-    {% set clear_count = stats.total - stats.attention %}
-    {% set readiness = (100 * clear_count / stats.total) | round | int if stats.total else 0 %}
-    <div class="readiness-number">{{ readiness }}<span>%</span></div>
-    <p>{{ clear_count }} of {{ stats.total }} vehicles clear of upcoming renewals.</p>
-    <progress max="{{ stats.total if stats.total else 1 }}" value="{{ clear_count }}" aria-label="Vehicles clear of upcoming renewals"></progress>
-    <div class="health-key"><span>Needs attention</span><strong>{{ stats.attention }}</strong></div>
-    <div class="health-key"><span>Clear</span><strong>{{ clear_count }}</strong></div>
-    <a href="/fleet" class="text-link">Review your fleet <span aria-hidden="true">→</span></a>
-  </section>
-  <section class="planning-card">
-    <span class="eyebrow">LOOKING AHEAD</span>
-    <h2>Make room for<br>the next renewal.</h2>
-    <p>See document deadlines together and plan your next few months.</p>
-    <a class="btn" href="/timeline">Explore timeline <span aria-hidden="true">↗</span></a>
-  </section>
-</aside>
-</div>
+{% if sweep %}<p class="tl-note num">{{ sweep }}</p>{% endif %}
 {% endblock %}
 
 {% block scripts %}{% include "_dialog.html" with context %}{% endblock %}

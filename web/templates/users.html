@@ -1,5 +1,6 @@
 {% extends "_shell.html" %}
-{% block title %}Users · PitStop{% endblock %}
+{% from "_icons.html" import icon %}
+{% block title %}People · PitStop{% endblock %}
 
 {% block main %}
 <div class="pagehead">
@@ -14,40 +15,40 @@
   <span class="sub">a week before each expiry, and again the day before</span>
 </h2>
 
-<div class="card" style="margin-bottom:8px">
+<div class="card">
   <div class="card-pad">
     <form method="post" action="/admin/recipients" class="addrow">
-      <div class="field" style="flex:2 1 240px">
+      <div class="field">
         <label for="r-email">Email address</label>
         <input class="input" type="email" id="r-email" name="email"
                placeholder="name@example.com" autocomplete="off" required>
       </div>
-      <div class="field" style="flex:1 1 160px">
-        <label for="r-name">Name <span class="muted">(optional)</span></label>
+      <div class="field">
+        <label for="r-name">Name <span class="optional">(optional)</span></label>
         <input class="input" type="text" id="r-name" name="name" placeholder="Priya">
       </div>
       <button class="btn btn-primary" type="submit">Add</button>
     </form>
-    <div class="hint" style="margin-top:10px">
+    <div class="hint">
       Anyone added here receives the digest. They do not need a PitStop account.
     </div>
   </div>
 
   {% if recipient_error %}
-  <div class="empty" style="padding:20px">{{ recipient_error }}</div>
+  <div class="empty">{{ recipient_error }}</div>
   {% elif recipients %}
   <div class="scroll-x">
-  <table class="table users" style="min-width:560px">
-    <thead><tr><th>Recipient</th><th>Status</th><th>Added</th><th></th></tr></thead>
+  <table class="table users">
+    <thead><tr><th>Recipient</th><th>Status</th><th>Added</th><th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
       {% for r in recipients %}
-      <tr{% if not r.active %} style="opacity:.6"{% endif %}>
+      <tr>
         <td>
           {% if r.name %}<span class="uname">{{ r.name }}</span>{% endif %}
           <span class="uemail">{{ r.email }}</span>
         </td>
         <td>
-          {% if r.active %}<span class="badge badge-ok">Receiving</span>
+          {% if r.active %}<span class="badge badge-accent">Receiving</span>
           {% else %}<span class="badge badge-mute">Paused</span>{% endif %}
         </td>
         <td class="muted">{{ r.added_text }}{% if r.added_by %} · {{ r.added_by }}{% endif %}</td>
@@ -68,7 +69,7 @@
   </table>
   </div>
   {% else %}
-  <div class="empty" style="padding:28px 20px">
+  <div class="empty">
     <p>
       Nobody is on the list yet.
       {% if fallback_to %}
@@ -89,6 +90,7 @@
 
 {% if dev %}
 <div class="card empty">
+  {{ icon("users", 28) }}
   <h2>No real accounts</h2>
   <p>Running in dev mode. Set <b>AUTH_MODE=google</b> to manage sign-ins here.</p>
 </div>
@@ -96,20 +98,20 @@
 <div class="card scroll-x">
   <table class="table users">
     <thead>
-      <tr><th>Account</th><th>State</th><th>Role</th><th>First seen</th><th>Last seen</th><th></th></tr>
+      <tr><th>Account</th><th>State</th><th>Role</th><th>First seen</th><th>Last seen</th><th><span class="sr-only">Actions</span></th></tr>
     </thead>
     <tbody>
       {% for u in users %}
-      <tr{% if not u.approved %} class="pending"{% endif %}>
+      <tr>
         <td>
           <span class="uname">{{ u.name }}</span>
           <span class="uemail">{{ u.email }}</span>
         </td>
         <td>
-          {% if u.approved %}<span class="badge badge-ok">Approved</span>
-          {% else %}<span class="badge badge-soon">Awaiting approval</span>{% endif %}
+          {% if u.approved %}<span class="badge badge-mute">Approved</span>
+          {% else %}<span class="badge badge-accent">Awaiting approval</span>{% endif %}
         </td>
-        <td>{% if u.role == 'admin' %}<span class="badge badge-accent">admin</span>{% else %}<span class="muted">member</span>{% endif %}</td>
+        <td>{% if u.role == 'admin' %}Admin{% else %}<span class="muted">Member</span>{% endif %}</td>
         <td class="muted">{{ u.created_text }}</td>
         <td class="muted">{{ u.last_seen_text }}</td>
         <td>
