@@ -82,9 +82,11 @@ case "$goal" in
     ;;
   plan)
     packages
-    render
+    render plan
     check_login
     deploy --dry-run
+    # The next deploy renders its own config, with the real image.
+    echo "The image is not checked here: $(node -p 'process.env.IMAGE || "see settings.env"')"
     echo "Deployed now:"
     wrangler deployments status -c "$config" || echo "  nothing yet"
     ;;
