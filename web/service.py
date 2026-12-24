@@ -7,6 +7,7 @@ rows and hand them here; the templates only render what comes back.
 import re
 from datetime import date
 from typing import Any, Iterable, Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from web.config import (
     DOCUMENTS, REMINDER_OFFSETS, SOON_DAYS, TIMELINE_FUTURE, TIMELINE_PAST,
@@ -199,6 +200,34 @@ def filter_rows(rows: Iterable[dict], scope: str) -> list[dict]:
     if scope == "attention":
         return [r for r in rows if r["worst"] in ATTENTION]
     return rows
+
+
+# ── where an action returns to ───────────────────────────────────────────
+
+
+def safe_back(raw: str) -> str:
+    """`raw` if it is a path on this site, otherwise `/`.
+
+    The value comes back to us in a form field, so it is untrusted. The raw
+    string is judged before anything is trimmed: browsers drop tabs and
+    newlines from a URL and read a backslash as a slash, so `/\\t/evil` and
+    `/\\\\evil` both mean `//evil`, which is another host.
+
+    An old notice or error is dropped, or it would reappear beside the new one.
+    """
+    if (
+        not raw.startswith("/")
+        or raw.startswith("//")
+        or "\\" in raw
+        or not raw.isprintable()
+    ):
+        return "/"
+    parts = urlsplit(raw)
+    query = urlencode([
+        (key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key not in ("notice", "error")
+    ])
+    return f"{parts.path}?{query}" if query else parts.path
 
 
 # ── the action queue (dashboard) ─────────────────────────────────────────

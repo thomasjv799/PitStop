@@ -1,5 +1,6 @@
 """Routes, the approval gate and the write actions, with the DB mocked."""
 
+import re
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
@@ -317,6 +318,45 @@ def test_renew_writes_the_new_date_and_returns_where_it_came_from(signed_in):
     assert r.headers["location"].startswith("/fleet?scope=attention&notice=")
 
 
+def _back_fields(body):
+    return re.findall(r'name="back" value="([^"]*)"', body)
+
+
+@pytest.mark.parametrize("path", [
+    "/", "/fleet", "/fleet?scope=attention", "/vehicles/KL04AS1371",
+])
+def test_actions_return_to_the_page_they_were_opened_from(signed_in, path):
+    backs = _back_fields(signed_in.get(path).text)
+    assert backs and set(backs) == {path}
+    with patch("web.app.db.update_vehicle_field", return_value=True):
+        r = signed_in.post("/vehicles/KL04AS1371/renew", data={
+            "field": "pucc_valid_until", "new_date": "2027-09-04", "back": backs[0],
+        }, follow_redirects=False)
+    assert re.split(r"[?&]notice=", r.headers["location"])[0] == path
+
+
+def test_a_second_action_does_not_carry_the_first_ones_message(signed_in):
+    body = signed_in.get("/fleet?scope=attention&notice=Renewed.&error=Old").text
+    assert set(_back_fields(body)) == {"/fleet?scope=attention"}
+
+
+@pytest.mark.parametrize("hostile", [
+    "", "//evil.example", "/\\evil.example", "\\\\evil.example", "/\t/evil.example",
+    "\n//evil.example", "/\r\nSet-Cookie:x=1", "https://evil.example/", "javascript:alert(1)",
+    "evil.example", " //evil.example", "/fleet\x00", "/fleet\x7f",
+])
+@pytest.mark.parametrize("action", ["renew", "snooze", "unsnooze"])
+def test_back_never_leaves_the_site(signed_in, hostile, action):
+    with patch("web.app.db.update_vehicle_field", return_value=True), \
+         patch("web.app.db.snooze_reminder"), \
+         patch("web.app.db.unsnooze_reminder", return_value=True):
+        r = signed_in.post(f"/vehicles/1/{action}", data={
+            "field": "pucc_valid_until", "new_date": "2027-09-04", "back": hostile,
+        }, follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers["location"].startswith("/?notice=")
+
+
 def test_renew_rejects_a_column_that_is_not_a_document(signed_in):
     with patch("web.app.db.update_vehicle_field") as update:
         r = signed_in.post("/vehicles/KL04AS1371/renew",
@@ -432,6 +472,8 @@ def test_admin_sees_the_user_list_with_pending_first(as_admin):
     assert "new@example.com" in body
     assert "Awaiting approval" in body
     assert 'class="navcount">1<' in body    # the nav badge
+    # A bare "1" says nothing out loud, in the sidebar or in the phone's tabs.
+    assert body.count("waiting for approval</span>") == 2
 
 
 def test_approving_an_account(as_admin):
@@ -861,6 +903,31 @@ def test_a_database_failure_explains_itself_instead_of_500ing(signed_in):
     assert r.status_code == 503
     assert "Can&#x27;t reach the database" in r.text or "reach the database" in r.text
     assert "DATABASE_URI" in r.text
+
+
+def test_the_error_pages_escape_what_they_quote(signed_in, monkeypatch):
+    import web.app as app_module
+    from db.client import DatabaseUnavailable
+
+    with patch("web.app.db.get_all_vehicles_with_expiry",
+               side_effect=DatabaseUnavailable("<script>alert(1)</script>")):
+        body = signed_in.get("/").text
+    assert "<script>" not in body and "&lt;script&gt;" in body
+
+    monkeypatch.setattr(app_module.settings, "config_errors", ["AUTH_MODE='<b>x</b>'"])
+    body = signed_in.get("/").text
+    assert "<b>x</b>" not in body and "&lt;b&gt;x&lt;/b&gt;" in body
+    # Served when nothing else works, so it may not lean on a stylesheet, and
+    # it has to be readable whichever theme the browser is in.
+    assert "<link" not in body and "prefers-color-scheme: dark" in body
+
+
+def test_no_page_asks_a_third_party_for_anything(signed_in):
+    for path in ("/", "/fleet", "/timeline", "/costs", "/vehicles/new",
+                 "/vehicles/KL04AS1371"):
+        body = signed_in.get(path).text
+        assert "googleapis" not in body and "gstatic" not in body
+        assert not re.search(r'(?:src|href)="https?://(?!testserver)', body)
 
 
 def test_a_real_bug_is_not_disguised_as_a_database_problem(signed_in):

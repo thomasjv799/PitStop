@@ -12,15 +12,13 @@
       administrator hasn't granted access yet. Nothing about the fleet is
       visible until then.
     </p>
-    {% if admin_email %}
-    <p class="authlead muted" style="font-size:12px">
-      The administrator for this instance is <b>{{ admin_email }}</b>.
-    </p>
-    {% endif %}
     <div class="waitactions">
       <a class="btn btn-primary" href="/pending">Check again</a>
       <form method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form>
     </div>
+    {% if admin_email %}
+    <p class="authnote">The administrator for this instance is <b>{{ admin_email }}</b>.</p>
+    {% endif %}
   </div>
 </main>
 {% endblock %}

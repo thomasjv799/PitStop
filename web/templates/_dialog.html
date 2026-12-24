@@ -1,12 +1,15 @@
+{% from "_icons.html" import icon %}
 {# One document-action dialog per page, filled from whichever cell was
    clicked. `back` is where the action redirects when it is done. #}
-<div class="backdrop" id="doc-dialog" hidden>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
-    <h2 id="dlg-title"><span data-slot="label"></span></h2>
-    <p class="dialog-sub">
-      <span data-slot="state"></span><br>
-      <span class="muted" data-slot="ladder"></span>
-    </p>
+<dialog class="dialog" id="doc-dialog" aria-labelledby="dlg-title" aria-describedby="dlg-state">
+  <div class="dialog-head" data-sheet-handle>
+    <h2 id="dlg-title" tabindex="-1"><span data-slot="label"></span></h2>
+    <p class="dialog-sub vmeta"><span class="plate plate-sm"><span class="plate-text" data-slot="reg"></span></span><span data-slot="nickname" class="truncate"></span></p>
+    <button class="iconbtn dialog-close" type="button" data-action="close" aria-label="Close">{{ icon("x") }}</button>
+  </div>
+
+  <div class="dialog-body">
+    <p class="dialog-lead" id="dlg-state"><b data-slot="state"></b><br><span data-slot="ladder"></span></p>
 
     <form method="post" data-form="renew">
       <input type="hidden" name="field" data-slot="field">
@@ -15,41 +18,39 @@
         <label for="dlg-date">New expiry date</label>
         <input class="input" type="date" id="dlg-date" name="new_date" required>
       </div>
+      {# SLOT optional cost: a .field with an input named "cost" goes here, inside
+         the renew form, so it is posted with the new date. #}
       <div class="dialog-actions">
-        <button class="btn" type="button" data-action="close">Cancel</button>
         <button class="btn btn-primary" type="submit">Renew</button>
       </div>
     </form>
 
-    <form method="post" data-form="snooze" style="border-top:1px solid var(--border);padding-top:16px;margin-top:16px">
+    <form method="post" data-form="snooze">
       <input type="hidden" name="field" data-slot="field">
       <input type="hidden" name="back" value="{{ back }}">
-      <div class="field">
-        <label>Or pause reminders</label>
-        <div class="seg">
+      <div class="field" role="radiogroup" aria-labelledby="dlg-snooze">
+        <span class="label" id="dlg-snooze">Or pause reminders</span>
+        <div class="seg seg-block">
           {% for value, label in snooze_options %}
-          <label class="seg-opt">
-            <input type="radio" name="duration" value="{{ value }}" {% if loop.first %}checked{% endif %}>{{ label }}
-          </label>
+          <label class="seg-opt"><input type="radio" name="duration" value="{{ value }}" {% if loop.first %}checked{% endif %}>{{ label }}</label>
           {% endfor %}
         </div>
       </div>
       <div class="field">
-        <label for="dlg-reason">Reason</label>
-        <input class="input" type="text" id="dlg-reason" name="reason" placeholder="e.g. vehicle being sold">
+        <label for="dlg-reason">Reason <span class="optional">(optional)</span></label>
+        <input class="input" type="text" id="dlg-reason" name="reason" placeholder="Vehicle being sold" autocomplete="off">
       </div>
       <div class="dialog-actions">
-        <button class="btn" type="submit">Snooze</button>
+        <button class="btn" type="submit">{{ icon("snooze", 17) }}Snooze</button>
       </div>
     </form>
 
-    <form method="post" data-form="unsnooze" style="border-top:1px solid var(--border);padding-top:16px;margin-top:16px" hidden>
+    <form method="post" data-form="unsnooze" hidden>
       <input type="hidden" name="field" data-slot="field">
       <input type="hidden" name="back" value="{{ back }}">
-      <div class="dialog-actions" style="margin:0">
-        <button class="btn" type="button" data-action="close">Cancel</button>
-        <button class="btn btn-primary" type="submit">Resume reminders</button>
+      <div class="dialog-actions">
+        <button class="btn" type="submit">{{ icon("bell", 17) }}Resume reminders</button>
       </div>
     </form>
   </div>
-</div>
+</dialog>
