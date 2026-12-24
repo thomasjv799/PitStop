@@ -1,4 +1,5 @@
 {% extends "_shell.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}Costs · PitStop{% endblock %}
 
 {% block main %}
@@ -7,11 +8,11 @@
 </div>
 
 <div class="card empty">
+  {{ icon("rupee", 28) }}
   <h2>Not built yet</h2>
   <p>
-    This page will track what each renewal costs — insurance premium, MV tax,
-    permit and PUCC fees — per vehicle and per year.
+    This page will track what each renewal costs, per vehicle and per year:
+    insurance premium, MV tax, permit and PUCC fees.
   </p>
-  <p class="muted" style="margin-top:10px">Nothing here reads the database.</p>
 </div>
 {% endblock %}

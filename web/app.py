@@ -4,11 +4,12 @@ Every write goes through db/client.py — the same helpers the bot's tools
 call — so the web tier adds no second way to change a vehicle.
 """
 
+import html
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -20,7 +21,7 @@ import psycopg2
 
 from db import client as db
 from utils import email_digest, redact
-from web import auth, service
+from web import auth, service, sso_mock
 from web.config import (
     ADMIN_NAV, DOCUMENT_FIELDS, DOCUMENTS, LONG_LABELS, NAV, SNOOZE_OPTIONS,
     SOON_DAYS, TIMELINE_FUTURE, TIMELINE_PAST, settings,
@@ -44,6 +45,32 @@ app.add_middleware(
     same_site="lax",
 )
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+app.include_router(sso_mock.router)
+
+
+def _plain_page(title: str, body: str) -> HTMLResponse:
+    """A 503 with its styles inline: when the app cannot serve, neither the
+    templates nor the stylesheet can be relied on. `body` must be escaped."""
+    return HTMLResponse(
+        "<!doctype html><html lang=en><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width, initial-scale=1'>"
+        f"<title>{html.escape(title)} · PitStop</title>"
+        "<style>:root{color-scheme:light dark;--text:#14171c;--muted:#535a66;"
+        "--bg:#f3f4f6;--panel:#fff;--line:#d5d8de}"
+        "@media (prefers-color-scheme: dark){:root{--text:#eceef1;--muted:#a9afb9;"
+        "--bg:#0e1013;--panel:#17191d;--line:#3a3e46}}"
+        "body{font:1rem/1.6 -apple-system,system-ui,'Segoe UI',Roboto,sans-serif;"
+        "max-width:42rem;margin:0 auto;padding:12vh 1.5rem 3rem;"
+        "color:var(--text);background:var(--bg)}"
+        "h1{font-size:1.5rem;line-height:1.2;letter-spacing:-.015em;margin:0 0 .5rem}"
+        "p{color:var(--muted)}li{margin:.5rem 0}"
+        "code,pre{font:.875rem/1.5 ui-monospace,Menlo,Consolas,monospace;"
+        "overflow-wrap:anywhere}"
+        "pre{white-space:pre-wrap;padding:1rem;border:1px solid var(--line);"
+        "border-radius:10px;background:var(--panel)}</style>"
+        f"<h1>{html.escape(title)}</h1>{body}</html>",
+        status_code=503,
+    )
 
 
 @app.middleware("http")
@@ -56,21 +83,15 @@ async def _refuse_when_misconfigured(request: Request, call_next):
     something the browser tells you. Only variable *names* appear; never values.
     """
     if settings.config_errors and request.url.path != "/healthz":
-        items = "".join(f"<li><code>{e}</code></li>" for e in settings.config_errors)
-        return HTMLResponse(
-            "<!doctype html><meta charset=utf-8>"
-            "<title>PitStop — not configured</title>"
-            "<style>body{font:15px/1.6 system-ui,sans-serif;max-width:44rem;"
-            "margin:12vh auto;padding:0 1.5rem;color:#101828}"
-            "h1{font-size:20px;margin:0 0 .4rem}p{color:#667085}"
-            "li{margin:.5rem 0}code{background:#f4f5f8;padding:.15rem .4rem;"
-            "border-radius:4px;font-size:13px}</style>"
-            "<h1>PitStop is not configured</h1>"
+        items = "".join(
+            f"<li><code>{html.escape(e)}</code></li>" for e in settings.config_errors
+        )
+        return _plain_page(
+            "PitStop is not configured",
             "<p>The app started but is refusing to serve, because:</p>"
             f"<ul>{items}</ul>"
             "<p>Set these in your host's environment and redeploy — on Vercel, "
             "environment changes only apply to the <em>next</em> build.</p>",
-            status_code=503,
         )
     try:
         return await call_next(request)
@@ -80,23 +101,16 @@ async def _refuse_when_misconfigured(request: Request, call_next):
         # something the page can say itself. Narrow on purpose: a genuine bug
         # must still surface as a real error.
         logger.exception("database unavailable serving %s", request.url.path)
-        return HTMLResponse(
-            "<!doctype html><meta charset=utf-8>"
-            "<title>PitStop — database unavailable</title>"
-            "<style>body{font:15px/1.6 system-ui,sans-serif;max-width:44rem;"
-            "margin:12vh auto;padding:0 1.5rem;color:#101828}"
-            "h1{font-size:20px;margin:0 0 .4rem}p{color:#667085}"
-            "pre{background:#f4f5f8;padding:.8rem 1rem;border-radius:8px;"
-            "font-size:12.5px;white-space:pre-wrap;color:#b42318}</style>"
-            "<h1>Cannot reach the database</h1>"
+        return _plain_page(
+            "Cannot reach the database",
             "<p>The app is running, but the query failed:</p>"
-            f"<pre>{str(exc).strip() or exc.__class__.__name__}</pre>"
+            f"<pre>{html.escape(str(exc).strip() or exc.__class__.__name__)}</pre>"
             "<p>Check <code>DATABASE_URI</code>. A variable that exists but is "
             "<em>blank</em> counts as unset. On a host without IPv6 — GitHub "
             "Actions, Vercel — it must be a Supabase <em>pooler</em> URI; the "
             "direct <code>db.&lt;ref&gt;.supabase.co</code> host is IPv6-only.</p>",
-            status_code=503,
         )
+
 
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 templates.env.globals.update(
@@ -148,6 +162,16 @@ def _sweep_line() -> str:
     return f"Last sweep {stamp} · {count} reminder{'s' if count != 1 else ''} sent"
 
 
+def _sweep_health() -> dict:
+    """Never a reason for the dashboard to fail: not knowing shows nothing."""
+    now = datetime.now(timezone.utc)
+    try:
+        return service.sweep_health(db.get_last_sweep_run(), now)
+    except Exception as exc:
+        logger.warning("could not read sweep history (%s)", type(exc).__name__)
+        return service.sweep_health(None, now)
+
+
 def _nav_for(user: dict) -> tuple[tuple[str, str, str], ...]:
     return NAV + ADMIN_NAV if user.get("role") == "admin" else NAV
 
@@ -170,6 +194,8 @@ def _page(request: Request, name: str, active: str, *, user: dict, **context):
         "nav": _nav_for(user),
         "pending_badge": _pending_badge(user),
         "today_text": service.format_long_date(_today()),
+        # Every dialog posts this, so an action lands back where it started.
+        "back": service.safe_back(f"{quote(request.url.path)}?{request.url.query}"),
         **context,
     })
 
@@ -178,7 +204,7 @@ def _page(request: Request, name: str, active: str, *, user: dict, **context):
 
 
 @app.get("/login", response_class=HTMLResponse)
-def login(request: Request, error: Optional[str] = None):
+def login(request: Request, notice: Optional[str] = None, error: Optional[str] = None):
     if auth.current_user(request):
         return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
     # Nothing about the fleet — not even counts — is shown before sign-in.
@@ -186,14 +212,21 @@ def login(request: Request, error: Optional[str] = None):
     # the data is the thing approval is meant to gate.
     return templates.TemplateResponse(
         request, "login.html",
-        {"settings": settings, "error": error, "labels": [d[2] for d in DOCUMENTS]},
+        {"settings": settings, "notice": notice, "error": error,
+         "labels": [d[2] for d in DOCUMENTS]},
     )
 
 
 @app.post("/login")
-async def start_login(request: Request):
-    if not settings.is_oidc:
+async def start_login(request: Request, email: str = Form("")):
+    # Named one by one: "anything else" must never mean the dev sign-in, which
+    # makes an administrator of whoever asks.
+    if settings.auth_mode == "dev":
         return auth.sign_in_dev(request)
+    if settings.mock_sso_active:
+        return sso_mock.begin(request, email)
+    if not settings.is_oidc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
     # OIDC_REDIRECT_URI wins when set: behind a proxy that terminates TLS,
     # request.url_for builds an http:// URL the provider will reject.
     redirect_uri = settings.oidc_redirect_uri or str(request.url_for("callback"))
@@ -202,10 +235,17 @@ async def start_login(request: Request):
 
 @app.get("/auth/callback", name="callback")
 async def callback(request: Request):
-    if not settings.is_oidc:
+    if not (settings.is_oidc or settings.mock_sso_active):
         return RedirectResponse("/login", status_code=status.HTTP_303_SEE_OTHER)
     try:
-        result = await auth.complete_oidc(request)
+        if settings.mock_sso_active:
+            result = sso_mock.complete(request)
+        else:
+            result = await auth.complete_oidc(request)
+    except sso_mock.Cancelled:
+        return _back("/login", notice="Sign-in was cancelled.")
+    except sso_mock.Refused as exc:
+        return _back("/login", error=str(exc))
     except Exception:
         logger.exception("sign-in callback failed")
         return RedirectResponse(
@@ -242,6 +282,7 @@ def dashboard(
         stats=service.summarise(fleet),
         queue=service.queue_items(fleet),
         sweep=_sweep_line(),
+        sweep_health=_sweep_health(),
         notice=notice, error=error,
     )
 
@@ -285,7 +326,7 @@ def timeline(request: Request, user: dict = Depends(auth.require_approved)):
         past=TIMELINE_PAST, future=TIMELINE_FUTURE,
         ticks=[
             {"label": f"−{TIMELINE_PAST}d", "left": 0},
-            {"label": "TODAY", "left": service.TODAY_POSITION, "is_today": True},
+            {"label": "Today", "left": service.TODAY_POSITION, "is_today": True},
             {"label": "+30d", "left": service.timeline_position(30)},
             {"label": "+60d", "left": service.timeline_position(60)},
             {"label": f"+{TIMELINE_FUTURE}d", "left": 100},
@@ -423,7 +464,11 @@ def pending(request: Request):
     if user["approved"]:
         return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
     return templates.TemplateResponse(
-        request, "pending.html", {"user": user, "admin_email": settings.admin_email}
+        request, "pending.html", {
+            "user": user,
+            # The owner is a real person, and has no say over demo accounts.
+            "admin_email": "" if user.get("mode") == "mock" else settings.admin_email,
+        }
     )
 
 
@@ -579,6 +624,7 @@ def healthz():
 
 
 def _back(to: str, *, notice: str = "", error: str = "") -> RedirectResponse:
+    to = service.safe_back(to)
     params = {k: v for k, v in (("notice", notice), ("error", error)) if v}
     sep = "&" if "?" in to else "?"
     url = f"{to}{sep}{urlencode(params)}" if params else to

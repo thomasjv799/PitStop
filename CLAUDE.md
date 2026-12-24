@@ -27,12 +27,14 @@ utils/
   notify.py          notify(msg, platform, chat_id) — routes to Telegram or Discord
 web/
   app.py             FastAPI routes — pages, actions, admin
-  auth.py            AUTH_MODE=dev|google; sign-in + the approval gate
+  auth.py            AUTH_MODE=dev|google|oidc|mock; sign-in + the approval gate
+  sso_mock.py        The dummy identity provider behind AUTH_MODE=mock
   config.py          DOCUMENTS, REMINDER_OFFSETS, SNOOZE_OPTIONS, NAV, Settings
   service.py         Pure view-model builders (no DB) — status, queue, timeline,
                      detail, ladder
-  templates/         Jinja2 — _shell (nav), login, pending, dashboard, fleet,
-                     timeline, vehicle, vehicle_form, users, costs
+  templates/         Jinja2 — _shell (nav), _icons, _macros, _dialog,
+                     _delete_dialog, _palette; login, pending, dashboard,
+                     fleet, timeline, vehicle, vehicle_form, users, costs
   static/            theme.css (tokens + primitives), app.css, app.js
 tests/               pytest unit tests
 main.py              Entrypoint — starts both bot listeners in threads
@@ -44,6 +46,7 @@ main.py              Entrypoint — starts both bot listeners in threads
 pip install -r requirements.txt   # install deps
 python main.py                    # run both bots
 python -m cron.reminder_sweep     # run cron sweep manually
+python -m cron.reminder_sweep --dry-run   # rehearse: send and record nothing
 python -m web                     # run the web dashboard on :8000
 pytest                            # run tests
 ```
@@ -70,6 +73,7 @@ locally.
 - **Platform routing:** `bot/message.py` defines `Message(platform, user_id, chat_id, text)`. Both bot listeners normalise incoming messages to this dataclass before passing to the agent. Reply routing uses `msg.platform` + `msg.chat_id` — the agent is platform-agnostic.
 - **AI layer:** `GroqProvider` implements the `AIProvider` ABC. The LangGraph graph in `ai/graph.py` has nodes: `load_memory → agent → execute_tools → save_memory`. Tools are defined in `bot/functions.py`.
 - **Cron (`cron/reminder_sweep.py`):** Fires at offsets `[-7, -3, -1, 0, +1, +3, +7, +15, +30]` days relative to each document's expiry date. Each `(vehicle_id, expiry_field, expiry_date, trigger_offset)` is unique-constrained in `reminder_log` — if a row already exists the reminder was already sent. Renewing a document (changing the expiry date) naturally creates new rows with the new date, resetting the cycle.
+- **Rehearsal and sweep health:** `due_reminders()` is the one selector behind both the sweep and `--dry-run` / `SWEEP_DRY_RUN=1`. A rehearsal writes nothing at all, `ops.job_runs` included, or it would hide that the real sweep has stopped. The dashboard warns when the newest recorded run is over two days old or failed (`service.sweep_health`); unknown shows nothing.
 - **Database:** Supabase Postgres 17 — the shared `DropHunter_DB` project (ref and region in the Supabase dashboard, not recorded here — this repo is public), `public` schema, via psycopg2. Moved off the homelab box in Aug 2026 when its SSD failed; the homelab Postgres was the original home and Supabase was only a backup target. Connection string via `DATABASE_URI`.
   - **Use a pooler host.** `db.<ref>.supabase.co` has no A record at all — Supabase made direct connections IPv6-only, with IPv4 a paid add-on — and GitHub-hosted runners and Vercel functions are both IPv4-only. A direct URI there fails to *resolve*, not to authenticate, which reads as a timeout and sends you looking at credentials. Same database, same password, same psycopg2; only the hostname and the `postgres.<ref>` username format differ. Session pooler on 5432 for the sweep and local; transaction pooler on 6543 for serverless.
   - `db.dsn_warning()` detects a direct host and is logged at pool creation and appended to the `OperationalError`, so the failure explains itself. `python -m scripts.check_db` validates a candidate URI — host, port, A/AAAA records, a real query, and whether `web_users` exists — without printing the password.
@@ -81,9 +85,16 @@ locally.
 - **Notifications (`utils/notify.py`):** `notify(msg, platform, chat_id)` dispatches to the correct sender. Cron uses `CRON_NOTIFY_PLATFORM` + `CRON_NOTIFY_CHAT_ID` to decide where alerts go (default: Telegram).
 - **Web (`web/`):** FastAPI + Jinja2, sharing `db/client.py` with the bots so there is no second path that writes a vehicle row. Pages: `/` dashboard (counts + a queue of documents needing action), `/fleet` (the five-column matrix), `/timeline` (a −60d…+90d rail), `/vehicles/{registration}` (every column plus each document's reminder ladder), `/costs` (a stub), `/admin/users`.
 - **Web view model (`web/service.py`):** pure functions over plain dicts — no database, no request. Status, chips, the action queue, timeline positions, the ladder and the detail page are all built here, which is where the expiry rules are tested. Routes fetch rows and hand them over; templates render only what comes back.
-- **Web auth (`web/auth.py`):** two modes. `AUTH_MODE=dev` signs in as `DEV_USER` with no IdP and treats them as an approved admin — local work only. `AUTH_MODE=google` runs Google's OIDC flow (setup: `docs/google-oauth.md`). The callback URL is derived from the request unless `OIDC_REDIRECT_URI` is set — behind a TLS-terminating proxy the derived value is `http://` and Google rejects it with `redirect_uri_mismatch`. **Signing in and being allowed to see anything are separate.** Anyone with a Google account can complete the flow and lands in `web_users` with `approved_at` NULL, seeing only `/pending`; an admin approves them at `/admin/users`. `ADMIN_EMAIL` is auto-approved as an admin on its first sign-in only — otherwise nobody could approve the first account. The account is re-read from the database on every gated request, so revoking access takes effect on the next page load. Actions are attributed as `web:<sub>`, matching the bots' `platform:id` shape.
+- **Web auth (`web/auth.py`):** four modes. `AUTH_MODE=dev` signs in as `DEV_USER` with no IdP and treats them as an approved admin — local work only. `AUTH_MODE=google` runs Google's OIDC flow (setup: `docs/google-oauth.md`); `oidc` is the same flow for any other issuer and `mock` a dummy provider (both in `docs/sso.md`). The callback URL is derived from the request unless `OIDC_REDIRECT_URI` is set — behind a TLS-terminating proxy the derived value is `http://` and Google rejects it with `redirect_uri_mismatch`. **Signing in and being allowed to see anything are separate.** Anyone with a Google account can complete the flow and lands in `web_users` with `approved_at` NULL, seeing only `/pending`; an admin approves them at `/admin/users`. `ADMIN_EMAIL` is auto-approved as an admin on its first sign-in only — otherwise nobody could approve the first account. The account is re-read from the database on every gated request, so revoking access takes effect on the next page load. Actions are attributed as `web:<sub>`, matching the bots' `platform:id` shape.
+- **Dummy SSO (`web/sso_mock.py`):** `AUTH_MODE=mock` lets anyone sign in as anyone, so `settings.mock_sso_active` also requires `ALLOW_MOCK_SSO=1`, an explicit `SESSION_SECRET` and a non-serverless host; the routes 404 otherwise. Subjects are `mock|<persona>`, or `mock|u-<hash>` for a typed identity. It never bootstraps an admin: Demo Admin exists only because `scripts/seed_demo.py` creates it.
+- **Sessions belong to a mode:** `auth.current_user` rejects a session whose `mode` is not the current `AUTH_MODE`, because `account()` treats `dev` as an administrator. Compare modes by name and never as "not dev".
+- **`email_verified`:** a missing claim is trusted only when the issuer is Google. Entra ID never sends it, so `ADMIN_EMAIL` cannot bootstrap there; `docs/sso.md` has the one-off SQL.
 - **Archive vs delete:** `vehicles.status = 'archived'` hides a vehicle from the fleet, the cron sweep and the bot while keeping the row — reversible, and the default suggestion. Permanent deletion requires the registration typed back and cascades `reminder_log` and `reminder_snooze`. Both are reachable from the fleet list's per-row actions (edit / archive-or-restore / delete) as well as the vehicle page; `_delete_dialog.html` is shared between the two and filled from the trigger's `data-reg`/`data-nickname`. Every vehicle query filters on `status IS DISTINCT FROM 'archived'`, which leaves rows holding any other value — NULL included — alone.
-- **Design:** `web/static/theme.css` holds the tokens, base elements and primitives; `web/static/app.css` holds page layouts and introduces no colour of its own. Two themes come from one token set: the root carries `data-theme="light"|"dark"` once the viewer picks, and with no attribute the CSS follows `prefers-color-scheme`. An inline script in `base.html` applies the stored choice before first paint so a dark viewer never sees a white flash. The shape language is bento — discrete rounded cards on a soft ground, pill nav and badges, and status carried by soft tinted panels. Red/amber/green are semantic (overdue / due soon / clear) and are used for nothing else. The earlier Nocturne design system was dropped.
+- **Design:** `web/static/theme.css` holds the tokens, base elements and primitives; `web/static/app.css` holds the shell and page layouts and introduces no colour of its own (`tests/test_web_styles.py` enforces that, the 12px floor, and that only `transform` and `opacity` animate). Each colour is written once as `light-dark(light, dark)`, so a theme only switches `color-scheme`: `data-theme="light"|"dark"` once the viewer picks, the OS otherwise. `applyTheme` in `base.html` runs before first paint so a dark viewer never sees a white flash, and keeps the two `theme-color` metas in step. System font, no third-party request. Red/amber/green mean overdue / due soon / clear and nothing else, bar destructive buttons: errors, account states and the dev banner are ink. The one decorative idea is the number plate, `plate()` in `_macros.html`.
+- **Icons:** `_icons.html`, `{{ icon("name", size) }}`, one stroke set. An unknown name draws nothing, so a new `NAV` entry works before it has an icon (the nav key is the icon name).
+- **Dialogs:** native `<dialog class="dialog">` opened through `PitStop.dialog.open/close` in `app.js`, or `data-dialog-open="id"` and `data-action="close"` with no script. Centred on a wide screen, animated by CSS; at 640px and under it is a bottom sheet positioned by a spring in `app.js`, because a CSS transition cannot be caught mid-flight or take over a finger's speed. Only `[data-sheet-handle]` drags, so the body scrolls normally. Anything started from the keyboard is instant.
+- **Returning after an action:** `_page` gives every template `back`, its own path and query, and the dialogs post it. `_back()` runs everything through `service.safe_back`, which accepts only a path on this site and drops an old `notice`/`error`.
+- **The phone shell** (900px and under) is a top bar plus a bottom tab bar. The tab bar is a sibling of the other bars, not a child: `backdrop-filter` on an ancestor would become what `position: fixed` is measured from.
 - **Vehicle CRUD:** `/vehicles/new` and `/vehicles/{registration}/edit` share `vehicle_form.html`. Validation lives in `service.validate_vehicle` (pure — it never touches the database); the route adds the uniqueness error after asking `db.registration_exists`, and still catches the `UniqueViolation` because that pre-check is racy. Registration marks are normalised to alphanumerics-only uppercase (`kl 04-as 1371` → `KL04AS1371`) so the bot, the sweep and the web app agree on what a vehicle is called. `db.create_vehicle`/`update_vehicle` write only `_WRITABLE_COLS` — identity and lifecycle columns are not form fields.
 - **Route order matters:** `/vehicles/new` must stay declared above `/vehicles/{registration}`, or "new" gets matched as a registration.
 - **The costs page** is a deliberate stub reading nothing. When it lands it will need a `vehicle_costs` table (vehicle_id, expiry_field, amount, paid_on) and an optional amount field on the renew action; the nav is data-driven in `web/config.py:NAV`, so the page itself is already wired.
@@ -103,8 +114,10 @@ GROQ_API_KEY            from console.groq.com
 AI_PROVIDER             groq
 CRON_NOTIFY_PLATFORM    discord | telegram (default discord)
 CRON_NOTIFY_CHAT_ID     override for cron chat ID
+SWEEP_DRY_RUN           1 to rehearse the sweep (default off)
 
-AUTH_MODE               dev | google (default dev — signs in as DEV_USER)
+AUTH_MODE               dev | google | oidc | mock (default dev — signs in as DEV_USER)
+ALLOW_MOCK_SSO          1 to permit AUTH_MODE=mock; never on a serverless host
 DEV_USER                username used by AUTH_MODE=dev
 SESSION_SECRET          required whenever AUTH_MODE is not "dev"
 ADMIN_EMAIL             owner's Google address — auto-approved as admin once
@@ -193,8 +206,12 @@ mark. That path is web-only, where logs are private to the host.
 - **Web app → Vercel.** `api/index.py` is the ASGI entrypoint, `api/requirements.txt` is a **web-only** dependency set (the bots' AI stack would blow past the 250 MB bundle cap for code the web app never calls), and `vercel.json` sets `includeFiles: "web/**"` — without it the app imports fine and then 500s on the first template render. Use Supabase's **transaction** pooler (port 6543) with `DB_POOL_MIN=0`: each invocation may be a fresh instance, and `ThreadedConnectionPool` otherwise opens connections eagerly on every cold start. Full notes in `docs/deploy-vercel.md`.
 - **Bots cannot run on Vercel.** `main.py` holds open Discord/Telegram connections; a serverless function is killed between requests. They need a process host.
 - **Cron stays on GitHub Actions** and is unaffected by where the web app lives.
+- **Other targets → `infra/`.** `make -C infra <goal> TARGET=aws|cloudflare|selfhosted` runs `infra/<target>/run.sh <goal>`. Each target has its own directory and state but the same setting names, secret names and outputs (`web_url`, `target`, `enabled_processes`), so a new setting goes into all three. `validate` must never need credentials: CI runs it for every target it finds.
+- **One image, three commands** (`Dockerfile`): the bots by default, `uvicorn web.app:app …` for the web app, `python -m cron.reminder_sweep` for the sweep. Packages are copied by name, so a new top-level package needs a `COPY` line. `scripts/healthcheck.py` reads the body of `/healthz`, because that returns 200 even when misconfigured.
+- **Self-hosted (`infra/selfhosted/`)** is Compose behind Caddy, started only through `run.sh`. It refuses `AUTH_MODE=dev|mock` with a `DOMAIN`; the web app trusts `X-Forwarded-*` from Caddy's fixed address alone; the bundled Postgres migrates itself but a `DATABASE_URI` database is never migrated for you. `cron/daily.py` is its scheduler, off by default because GitHub Actions already sweeps.
+- **Deploy workflow** (`.github/workflows/deploy.yml`) is manual only. `validate` needs nothing; `plan` and `deploy` use the GitHub environment named after the target.
 
 ## GitHub Actions
 
 - **Reminder Sweep** (`.github/workflows/reminder_sweep.yml`) — self-hosted runner, runs daily at 07:00 IST (01:30 UTC). Routes to Discord. Secrets: `DATABASE_URI`, `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`.
-- `workflow_dispatch` is enabled — trigger manually from the GitHub Actions UI for testing.
+- `workflow_dispatch` is enabled. A manual run is a rehearsal unless you clear `dry_run`; scheduled runs are always real.

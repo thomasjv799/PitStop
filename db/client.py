@@ -469,6 +469,30 @@ def get_last_sweep() -> Optional[dict]:
             return dict(row) if row else None
 
 
+def get_last_sweep_run() -> Optional[dict]:
+    """The newest recorded run of the reminder sweep, or None if there is none.
+
+    `{"status": "unknown"}` when the history cannot be read. `ops.job_runs` is
+    shared and optional, so a missing table or a role without access to it is
+    ordinary, and must not be mistaken for a sweep that failed.
+    """
+    sql = """
+        SELECT started_at, status, error_text
+        FROM ops.job_runs
+        WHERE job_name = 'pitstop.reminder_sweep'
+        ORDER BY started_at DESC
+        LIMIT 1
+    """
+    try:
+        with _conn() as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(sql)
+            row = cur.fetchone()
+            return dict(row) if row else None
+    except psycopg2.ProgrammingError as exc:    # no schema, table or permission
+        logger.info("sweep history is not readable (%s)", type(exc).__name__)
+        return {"status": "unknown"}
+
+
 def get_vehicle(registration_number: str, include_archived: bool = True) -> Optional[dict]:
     """One vehicle, every column the detail page shows."""
     where = "registration_number = %(reg)s"
