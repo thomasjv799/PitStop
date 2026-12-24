@@ -141,7 +141,7 @@ run "secrets_are_references_only" {
   }
   assert {
     condition = length(setintersection(
-      toset(keys(local.web_environment)),
+      toset(nonsensitive(keys(local.web_environment))),
       toset([for name in output.secret_parameters : basename(name)]),
     )) == 0
     error_message = "A secret must not be passed as a plain environment variable."

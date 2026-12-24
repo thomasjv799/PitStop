@@ -74,11 +74,12 @@ Needs Terraform 1.11+, the AWS CLI signed in, and Docker to push the image.
    docker push "$repo:$tag"
    ```
 
-4. Create the [secrets](#secrets).
+4. Put `<repo>:<tag>` in `settings.tfvars` as `image`.
 
-5. Put `<repo>:<tag>` in `settings.tfvars` as `image`, then:
+5. Set the [secrets](#secrets) and deploy.
 
    ```bash
+   ./run.sh secrets
    ./run.sh plan
    ./run.sh deploy
    ./run.sh status
@@ -103,17 +104,12 @@ and each process can read only its own.
 | bots | `DATABASE_URI` `DISCORD_BOT_TOKEN` `GROQ_API_KEY` |
 | sweep | `DATABASE_URI` `DISCORD_BOT_TOKEN` `DISCORD_CHANNEL_ID`, and `RESEND_API_KEY` with `enable_email` |
 
-Run this in `bash`. It asks for each value without echoing it and passes it on
-standard input, so it lands in neither the shell history nor the process list.
+Set the ones the enabled processes need. It asks for each without showing it,
+and passes it to `aws ssm put-parameter` on standard input, so a value lands in
+neither the shell history nor the process list.
 
 ```bash
-put() {
-  local value
-  read -rs -p "$1: " value && echo
-  printf '%s' "$value" | aws ssm put-parameter --region ap-south-1 --overwrite \
-    --type SecureString --name "/pitstop/production/$1" --value file:///dev/stdin
-}
-for name in DATABASE_URI SESSION_SECRET OIDC_CLIENT_ID OIDC_CLIENT_SECRET; do put "$name"; done
+./run.sh secrets
 ```
 
 `DATABASE_URI` must be the pooler address: these subnets are IPv4 only.
@@ -181,13 +177,21 @@ and its listener rule belongs to ECS, so these steps are by hand:
 
 ## What has not been tried
 
-No AWS account was available. What ran is `./run.sh validate`: formatting,
-schema checks and tests against a mocked provider. Still unproven:
+No AWS account was available. What did run:
+
+- `./run.sh validate`: formatting, schema checks and tests against a mocked
+  provider
+- the web command behind forwarded headers, on one machine. The sign-in callback
+  is `https` only when the sender's network is trusted, as it is set up here
+- the script's checks for missing settings, sign-in and missing secrets, the
+  last with a stand-in for the `aws` command
+
+Still unproven:
 
 - creating anything: Express Mode, the network, the roles or the schedule
 - that these permissions are enough in practice, and are not too narrow
 - the sign-in callback through the real load balancer
-- the custom domain steps, the S3 state, and how rollback behaves
+- `./run.sh secrets`, the custom domain steps, the S3 state, and how rollback behaves
 - `destroy`. Express Mode removes its load balancer itself; if that is slow,
   deleting the VPC may fail and need a second run
 

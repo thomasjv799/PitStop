@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The one entry point for the AWS target. Works with the bash 3.2 on macOS.
-#   ./run.sh init | validate | plan | deploy | destroy | output | status
+#   ./run.sh init | secrets | validate | plan | deploy | destroy | output | status
 #
 # Settings come from settings.tfvars, and the environment wins: IMAGE,
 # ADMIN_EMAIL and so on override the file, under the same names every target uses.
@@ -84,18 +84,32 @@ check_secrets() {
     [ -z "$(aws ssm get-parameters --region "$region" --names "$name" \
       --query 'InvalidParameters' --output text)" ] || missing="$missing $name"
   done
-  [ -z "$missing" ] || die "these parameters do not exist yet:$missing (see README.md, Secrets)"
+  [ -z "$missing" ] || die "these parameters do not exist yet:$missing. Run ./run.sh secrets"
 }
 
 case "$goal" in
   init)
     init
     ;;
+  secrets)
+    init
+    check_settings
+    check_login
+    region="$(evaluate var.aws_region)"
+    # Typed values are not echoed, and reach the AWS CLI on standard input, so
+    # they land in neither the shell history nor the process list.
+    for name in $(evaluate 'join(" ", local.required_parameters)'); do
+      read -rs -p "$name (enter to keep as it is): " value </dev/tty
+      echo
+      [ -z "$value" ] || printf '%s' "$value" | aws ssm put-parameter --region "$region" \
+        --name "$name" --type SecureString --overwrite --value file:///dev/stdin >/dev/null
+    done
+    ;;
   validate)
     # Leaves any real settings and state out of it.
     for name in $(env | sed -n 's/^\(TF_VAR_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
     # Named files, so a private settings.tfvars is not held to the same style.
-    terraform fmt -check *.tf tests/*.hcl
+    terraform fmt -check ./*.tf tests/*.hcl
     terraform init -backend=false -input=false >/dev/null
     terraform validate
     terraform test
@@ -121,9 +135,13 @@ case "$goal" in
     ;;
   destroy)
     need_shared_state
-    printf 'This deletes everything this target created on AWS. Type aws to continue: '
-    read -r answer || true
-    [ "${answer:-}" = "aws" ] || die "nothing was destroyed"
+    # CONFIRM answers for a caller that has already asked.
+    answer="${CONFIRM:-}"
+    if [ -z "$answer" ]; then
+      printf 'This deletes everything this target created on AWS. Type aws to continue: '
+      read -r answer || true
+    fi
+    [ "$answer" = "aws" ] || die "nothing was destroyed"
     init
     check_settings
     check_login
@@ -144,6 +162,6 @@ case "$goal" in
     case "$body" in *'"status":"ok"'*) ;; *) die "the web app is running but not healthy" ;; esac
     ;;
   *)
-    die "usage: run.sh init|validate|plan|deploy|destroy|output|status"
+    die "usage: run.sh init|secrets|validate|plan|deploy|destroy|output|status"
     ;;
 esac

@@ -60,6 +60,7 @@ variable "admin_email" {
   description = "Approved as an admin on first sign-in. Without it nobody can approve anyone."
   type        = string
   default     = ""
+  sensitive   = true # an address, and plans end up in public CI logs
 
   validation {
     condition     = var.admin_email != "" || !var.enable_web

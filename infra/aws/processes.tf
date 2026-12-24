@@ -24,10 +24,11 @@ resource "aws_ecs_express_gateway_service" "web" {
     }]
 
     dynamic "environment" {
-      for_each = local.web_environment
+      # The names are not private, only the address among the values is.
+      for_each = toset(nonsensitive(keys(local.web_environment)))
       content {
-        name  = environment.key
-        value = environment.value
+        name  = environment.value
+        value = local.web_environment[environment.value]
       }
     }
 

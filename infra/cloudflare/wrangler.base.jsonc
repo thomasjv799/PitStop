@@ -1,0 +1,27 @@
+{
+  // What never changes between deployments. render.mjs adds the name, the
+  // image, the address, the schedule and the settings; run.sh deploys that.
+  // It is not called wrangler.jsonc so that a plain `wrangler deploy` finds
+  // nothing, rather than going around the checks.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-22",
+  "observability": { "enabled": true },
+  "containers": [
+    {
+      "class_name": "Process",
+      // The older "default" policy is deprecated and cannot be changed later.
+      "scheduling_policy": "durable_object"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "PROCESS", "class_name": "Process" }]
+  },
+  "exports": {
+    "Process": { "type": "durable-object", "storage": "sqlite" }
+  },
+  // Identifies the deployment, so a container started by an older one can be
+  // recognised and replaced.
+  "version_metadata": { "binding": "VERSION" },
+  "preview_urls": false
+}
