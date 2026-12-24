@@ -1,123 +1,186 @@
+"""The database helpers, against a real Postgres.
+
+These used to assert on the owner's live rows ("there are 7 vehicles"), so
+they could only pass on one database and wrote to it when they did. They now
+build their own from the migrations and the demo seed, and refuse a database
+that is not local or already holds vehicles this suite did not put there.
+"""
+
 import os
-from datetime import date
+from datetime import date, timedelta
 
 import psycopg2
 import pytest
 
+from scripts import migrate, seed_demo
+
 pytestmark = pytest.mark.integration
 
+DEMO_REGS = {v[0] for v in seed_demo.VEHICLES}
 
-def test_get_vehicles_all():
+
+@pytest.fixture(scope="module", autouse=True)
+def database():
+    dsn = os.environ["DATABASE_URI"]
+    if not migrate.is_local(dsn):
+        pytest.fail("the integration tests write rows; point DATABASE_URI at a local database")
+    migrate.apply_all(dsn)
+    conn = psycopg2.connect(dsn)
+    with conn, conn.cursor() as cur:
+        cur.execute("SELECT registration_number FROM vehicles")
+        present = {r[0] for r in cur.fetchall()}
+    if not present:
+        seed_demo.seed(conn, date.today())
+    elif present != DEMO_REGS:
+        pytest.fail("this database holds vehicles that are not the demo ones")
+    yield conn
+    conn.close()
+
+
+@pytest.fixture
+def execute(database):
+    def run(sql, params=()):
+        with database, database.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchall() if cur.description else cur.rowcount
+    return run
+
+
+@pytest.fixture
+def vehicle_id(execute):
+    return execute("SELECT id FROM vehicles WHERE registration_number = 'XX00AA1001'")[0][0]
+
+
+def _regs(rows):
+    return {r["registration_number"] for r in rows}
+
+
+# ── building a database ──────────────────────────────────────────────────
+
+
+def test_running_the_migrations_again_changes_nothing(execute):
+    before = execute("SELECT count(*) FROM vehicles")
+    applied = migrate.apply_all(os.environ["DATABASE_URI"])
+    assert applied == sorted(applied) and applied[0] == "001_baseline.sql"
+    assert execute("SELECT count(*) FROM vehicles") == before
+
+
+def test_every_table_has_row_level_security(execute):
+    """Supabase serves `public` to anyone with the publishable key."""
+    exposed = execute(
+        """SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT c.relrowsecurity""")
+    assert exposed == []
+
+
+def test_the_seed_refuses_a_database_that_has_vehicles(database):
+    with pytest.raises(RuntimeError, match="already has vehicles"):
+        seed_demo.seed(database, date.today())
+
+
+# ── reading vehicles ─────────────────────────────────────────────────────
+
+
+def test_archived_vehicles_are_left_out():
+    from db.client import get_archived_vehicles, get_vehicles_filtered
+    assert _regs(get_vehicles_filtered("all")) == DEMO_REGS - {"XX00AH8008"}
+    assert _regs(get_archived_vehicles()) == {"XX00AH8008"}
+
+
+@pytest.mark.parametrize("filter_type, value, expected", [
+    ("by_owner", "Asha", {"XX00AA1001", "XX00AB2002"}),
+    ("by_registration", "XX00AC3003", {"XX00AC3003"}),
+    ("by_nickname", "cab", {"XX00AE5005"}),
+])
+def test_filtering_by_value(filter_type, value, expected):
     from db.client import get_vehicles_filtered
-    vehicles = get_vehicles_filtered("all")
-    assert len(vehicles) == 7
-    assert all("registration_number" in v for v in vehicles)
+    assert _regs(get_vehicles_filtered(filter_type, value=value)) == expected
 
 
-def test_get_vehicles_by_owner():
+def test_filtering_by_expiry():
     from db.client import get_vehicles_filtered
-    vehicles = get_vehicles_filtered("by_owner", value="Thomas")
-    assert len(vehicles) == 2
-    assert all("Thomas" in v["owner_name"] for v in vehicles)
+    assert "XX00AC3003" in _regs(get_vehicles_filtered("expiring_soon", days=30))
+    expired = _regs(get_vehicles_filtered("expired"))
+    assert "XX00AB2002" in expired and "XX00AF6006" not in expired
 
 
-def test_get_vehicles_by_registration():
-    from db.client import get_vehicles_filtered
-    vehicles = get_vehicles_filtered("by_registration", value="KL04AS1371")
-    assert len(vehicles) == 1
-    assert vehicles[0]["nickname"] == "Honda Highness"
-
-
-def test_get_vehicles_by_nickname():
-    from db.client import get_vehicles_filtered
-    vehicles = get_vehicles_filtered("by_nickname", value="activa")
-    assert len(vehicles) == 1
-    assert vehicles[0]["registration_number"] == "KL04AQ2807"
-
-
-def test_get_vehicles_expiring_soon():
-    from db.client import get_vehicles_filtered
-    vehicles = get_vehicles_filtered("expiring_soon", days=365)
-    assert len(vehicles) > 0
-
-
-def test_get_vehicles_expired():
-    from db.client import get_vehicles_filtered
-    vehicles = get_vehicles_filtered("expired")
-    regs = [v["registration_number"] for v in vehicles]
-    assert "KL04AB6528" in regs  # Toyota Etios has expired fitness
-
-
-def test_get_vehicles_unknown_filter():
+def test_unknown_filter_is_rejected():
     from db.client import get_vehicles_filtered
     with pytest.raises(ValueError, match="Unknown filter_type"):
         get_vehicles_filtered("bad_filter")
 
 
-def test_update_vehicle_field_rejects_bad_field():
+# ── writing ──────────────────────────────────────────────────────────────
+
+
+def test_only_expiry_dates_can_be_updated_by_field():
     from db.client import update_vehicle_field
     with pytest.raises(ValueError, match="not updatable"):
-        update_vehicle_field("KL04AS1371", "owner_name", "2027-01-01")
+        update_vehicle_field("XX00AA1001", "owner_name", "2027-01-01")
 
 
-def test_reminder_log_round_trip():
-    from db.client import reminder_already_sent, log_reminder
-    vid, field, expiry, offset = 1, "insurance_valid_until", date(2099, 1, 1), -999
-    assert not reminder_already_sent(vid, field, expiry, offset)
-    log_reminder(vid, field, expiry, offset)
-    assert reminder_already_sent(vid, field, expiry, offset)
-    conn = psycopg2.connect(os.environ["DATABASE_URI"])
-    with conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "DELETE FROM reminder_log WHERE vehicle_id=%s AND expiry_date=%s AND trigger_offset=%s",
-                (vid, expiry, offset),
-            )
-    conn.close()
+def test_a_vehicle_can_be_created_edited_archived_and_deleted():
+    from db import client
+    reg = "XX00ZZ9999"
+    client.delete_vehicle(reg)
+    row = client.create_vehicle({"registration_number": reg, "nickname": "Temp"})
+    assert row["status"] == "ACTIVE"
+    with pytest.raises(psycopg2.errors.UniqueViolation):
+        client.create_vehicle({"registration_number": reg})
+    assert client.update_vehicle(row["id"], {"nickname": "Renamed"})["nickname"] == "Renamed"
+    assert client.set_vehicle_archived(reg, True)
+    assert client.get_vehicle(reg, include_archived=False) is None
+    client.log_reminder(row["id"], "pucc_valid_until", date.today(), 0)
+    assert client.delete_vehicle(reg)
+    assert client.get_vehicle(reg) is None
 
 
-def test_reminder_log_idempotent():
+def test_reminder_log_round_trip_and_repeat(vehicle_id, execute):
     from db.client import log_reminder, reminder_already_sent
-    vid, field, expiry, offset = 1, "pucc_valid_until", date(2098, 6, 1), -888
-    log_reminder(vid, field, expiry, offset)
-    log_reminder(vid, field, expiry, offset)  # must not raise
-    assert reminder_already_sent(vid, field, expiry, offset)
-    conn = psycopg2.connect(os.environ["DATABASE_URI"])
-    with conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "DELETE FROM reminder_log WHERE vehicle_id=%s AND expiry_date=%s AND trigger_offset=%s",
-                (vid, expiry, offset),
-            )
-    conn.close()
+    args = (vehicle_id, "insurance_valid_until", date(2099, 1, 1), -999)
+    assert not reminder_already_sent(*args)
+    log_reminder(*args)
+    log_reminder(*args)  # must not raise
+    assert reminder_already_sent(*args)
+    assert execute("DELETE FROM reminder_log WHERE trigger_offset = -999") == 1
 
 
-def _clean_chat(user_id: str) -> None:
-    conn = psycopg2.connect(os.environ["DATABASE_URI"])
-    with conn:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM chat_messages WHERE user_id=%s", (user_id,))
-            cur.execute("DELETE FROM chat_summary WHERE user_id=%s", (user_id,))
-    conn.close()
+def test_snooze_round_trip(vehicle_id):
+    from db import client
+    field = "insurance_valid_until"
+    client.snooze_reminder(vehicle_id, field, date.today() + timedelta(days=5), "test", "web:test")
+    assert client.is_snoozed(vehicle_id, field)
+    assert client.unsnooze_reminder(vehicle_id, field)
+    assert not client.is_snoozed(vehicle_id, field)
 
 
-def test_chat_context_empty_for_new_user():
+def test_a_new_account_waits_for_approval(execute):
+    from db import client
+    row = client.upsert_web_user("test|new", "new@demo.example", "New", False)
+    assert row["approved_at"] is None and row["role"] == "member"
+    assert client.set_web_user_approved("test|new", True, "web:test")
+    assert client.get_web_user("test|new")["approved_at"] is not None
+    assert execute("DELETE FROM web_users WHERE subject = 'test|new'") == 1
+
+
+# ── chat memory ──────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def chat_user(execute):
+    uid = "test:chat"
+    yield uid
+    execute("DELETE FROM chat_messages WHERE user_id = %s", (uid,))
+    execute("DELETE FROM chat_summary WHERE user_id = %s", (uid,))
+
+
+def test_chat_context_is_empty_for_a_new_user(chat_user):
     from db.client import get_chat_context
-    uid = "test:unit_empty"
-    _clean_chat(uid)
-    ctx = get_chat_context(uid)
-    assert ctx["summary"] is None
-    assert ctx["messages"] == []
+    assert get_chat_context(chat_user) == {"summary": None, "messages": []}
 
 
-def test_chat_save_and_retrieve():
-    from db.client import get_chat_context, save_turn, get_message_count
-    uid = "test:unit_save"
-    _clean_chat(uid)
-    save_turn(uid, "What expires soon?", "Your PUCC is due in 7 days.")
-    assert get_message_count(uid) == 2
-    ctx = get_chat_context(uid)
-    assert len(ctx["messages"]) == 2
-    assert ctx["messages"][0]["role"] == "user"
-    assert ctx["messages"][1]["role"] == "assistant"
-    _clean_chat(uid)
+def test_chat_save_and_retrieve(chat_user):
+    from db.client import get_chat_context, get_message_count, save_turn
+    save_turn(chat_user, "What expires soon?", "Your PUCC is due in 7 days.")
+    assert get_message_count(chat_user) == 2
+    assert {m["role"] for m in get_chat_context(chat_user)["messages"]} == {"user", "assistant"}

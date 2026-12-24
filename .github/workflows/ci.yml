@@ -41,3 +41,28 @@ jobs:
       - run: pip install -r requirements.txt pytest-xdist
       # DATABASE_URI stays unset, so nothing here can reach a real database.
       - run: pytest -q -n auto
+
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: pitstop
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s
+          --health-timeout 3s --health-retries 15
+    env:
+      DATABASE_URI: postgresql://postgres:ci-only@localhost:5432/pitstop
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      # An empty database to a complete one, using nothing but this repository.
+      - run: python -m scripts.migrate
+      - run: pytest -q -m integration
