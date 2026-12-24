@@ -41,6 +41,11 @@
       <p><strong>Dev mode.</strong> Anyone who visits is signed in as an administrator.
         Set <code>AUTH_MODE=google</code> to deploy.</p>
     </div>
+    {% elif user.mode == 'mock' %}
+    <div class="devbanner">{{ icon("warning", 16) }}
+      <p><strong>Demo sign-on.</strong> Anyone who visits can sign in as anyone.
+        See <code>docs/sso.md</code> to connect a real provider.</p>
+    </div>
     {% endif %}
 
     <header class="topbar">

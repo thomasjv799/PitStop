@@ -7,6 +7,7 @@
   <div class="card authcard">
     <div class="brand">{{ mark(22) }}PitStop</div>
     <h1>Awaiting approval</h1>
+    {% if user.mode == 'mock' %}<p class="flash">Demo sign-on. This is a made-up account.</p>{% endif %}
     <p class="authlead">
       You're signed in as <b>{{ user.email or user.sub }}</b>, but an
       administrator hasn't granted access yet. Nothing about the fleet is
