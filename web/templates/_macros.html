@@ -1,3 +1,4 @@
+{% from "_icons.html" import icon %}
 {# Shared bits of the urgency language, so the matrix, the queue, the
    timeline and the detail page all say the same thing the same way. #}
 
@@ -13,6 +14,24 @@
   {%- else -%}
     <span class="badge badge-soon">{{ cell.days_text }}</span>
   {%- endif -%}
+{%- endmacro %}
+
+{# A registration mark drawn as a number plate. `size` is sm, md or lg; give an
+   `href` to make the plate itself the link. #}
+{% macro plate(reg, size="md", href="") -%}
+{%- if href -%}<a class="plate plate-{{ size }}" href="{{ href }}"><span class="plate-text">{{ reg }}</span></a>
+{%- else -%}<span class="plate plate-{{ size }}"><span class="plate-text">{{ reg }}</span></span>{%- endif -%}
+{%- endmacro %}
+
+{# System, light or dark. Appears in the sidebar and in the phone's account
+   sheet; app.js keeps every copy in step. #}
+{% macro themecontrol(labels=false) -%}
+<div class="seg seg-block" role="group" aria-label="Colour theme">
+  {% for key, name, glyph in (("system", "System", "system"), ("light", "Light", "sun"), ("dark", "Dark", "moon")) -%}
+  <button class="seg-opt" type="button" data-theme-set="{{ key }}" aria-pressed="false"
+          {%- if not labels %} title="{{ name }}" aria-label="{{ name }}"{% endif %}>{{ icon(glyph, 17) }}{% if labels %}{{ name }}{% endif %}</button>
+  {% endfor %}
+</div>
 {%- endmacro %}
 
 {# The data-* payload the action dialog reads. Kept in one place so a new
@@ -37,15 +56,19 @@
   data-snooze-by="{{ cell.snooze_by }}"
 {%- endmacro %}
 
+{% macro _error(name, errors) -%}
+<span class="field-error" id="e-{{ name }}">{{ icon("warning", 16) }}<span>{{ errors[name] }}</span></span>
+{%- endmacro %}
+
 {# One text input in the add/edit form, with its error state. #}
 {% macro textfield(name, label, form, errors, placeholder='', type='text', required=false, hint='') -%}
 <div class="field">
-  <label for="f-{{ name }}">{{ label }}{% if required %} <span class="req">*</span>{% endif %}</label>
+  <label for="f-{{ name }}">{{ label }}{% if required %} <span class="optional">(required)</span>{% endif %}</label>
   <input class="input" type="{{ type }}" id="f-{{ name }}" name="{{ name }}"
          value="{{ form.get(name, '') }}" placeholder="{{ placeholder }}"
          {% if required %}required{% endif %}
          {% if errors.get(name) %}aria-invalid="true" aria-describedby="e-{{ name }}"{% endif %}>
-  {% if errors.get(name) %}<span class="field-error" id="e-{{ name }}">{{ errors[name] }}</span>
+  {% if errors.get(name) %}{{ _error(name, errors) }}
   {% elif hint %}<span class="hint">{{ hint }}</span>{% endif %}
 </div>
 {%- endmacro %}
@@ -57,10 +80,10 @@
   <label for="f-{{ name }}">{{ label }}</label>
   <input class="input" type="text" id="f-{{ name }}" name="{{ name }}"
          value="{{ form.get(name, '') }}" list="l-{{ name }}" autocomplete="off"
-         {% if errors.get(name) %}aria-invalid="true"{% endif %}>
+         {% if errors.get(name) %}aria-invalid="true" aria-describedby="e-{{ name }}"{% endif %}>
   <datalist id="l-{{ name }}">
     {% for option in options %}<option value="{{ option }}"></option>{% endfor %}
   </datalist>
-  {% if errors.get(name) %}<span class="field-error">{{ errors[name] }}</span>{% endif %}
+  {% if errors.get(name) %}{{ _error(name, errors) }}{% endif %}
 </div>
 {%- endmacro %}

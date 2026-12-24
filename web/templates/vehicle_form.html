@@ -1,5 +1,6 @@
 {% extends "_shell.html" %}
-{% from "_macros.html" import textfield, suggestfield %}
+{% from "_macros.html" import textfield, suggestfield, plate %}
+{% from "_icons.html" import icon %}
 {% block title %}{% if mode == 'edit' %}Edit {{ vehicle.registration_number }}{% else %}Add vehicle{% endif %} · PitStop{% endblock %}
 
 {% block main %}
@@ -19,9 +20,8 @@
 </div>
 
 {% if errors %}
-<p class="flash flash-error">
-  {{ errors | length }} field{{ '' if errors | length == 1 else 's' }} need attention below.
-</p>
+<p class="flash flash-error" role="alert">{{ icon("warning", 18) }}<span>
+  {{- errors | length }} field{{ ' needs' if errors | length == 1 else 's need' }} attention below.</span></p>
 {% endif %}
 
 <form class="card form" method="post"
@@ -30,13 +30,13 @@
 
   <div class="formsection">
     <h2>Identity</h2>
-    <div class="sub">The registration mark is stored without spaces or hyphens, so <b>KL 04-AS 1371</b> and <b>kl04as1371</b> are the same vehicle.</div>
+    <div class="sub">The registration mark is stored without spaces or hyphens, so <b>XX 00-AB 1234</b> and <b>xx00ab1234</b> are the same vehicle.</div>
     <div class="grid2">
       {{ textfield('registration_number', 'Registration number', form, errors,
-                   placeholder='KL04AS1371', required=true) }}
+                   placeholder='XX00AB1234', required=true) }}
       {{ textfield('nickname', 'Nickname', form, errors,
-                   placeholder='Swift', hint='What the reminders will call it.') }}
-      {{ textfield('owner_name', 'Owner', form, errors, placeholder='Thomas V') }}
+                   placeholder='Family van', hint='What the reminders will call it.') }}
+      {{ textfield('owner_name', 'Owner', form, errors, placeholder='Asha Menon') }}
       {{ textfield('registration_date', 'Registered on', form, errors, type='date') }}
     </div>
   </div>
@@ -78,7 +78,7 @@
   </div>
 
   <div class="formactions">
-    {% if mode == 'edit' %}<span class="spacer">Editing {{ vehicle.registration_number }}</span>{% endif %}
+    {% if mode == 'edit' %}<span class="spacer">{{ plate(vehicle.registration_number, "sm") }}</span>{% endif %}
     <a class="btn" href="{% if mode == 'edit' %}/vehicles/{{ vehicle.registration_number }}{% else %}/fleet{% endif %}">Cancel</a>
     <button class="btn btn-primary" type="submit">
       {% if mode == 'edit' %}Save changes{% else %}Add vehicle{% endif %}

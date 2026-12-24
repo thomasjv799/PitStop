@@ -1,273 +1,366 @@
 /* PitStop — design tokens, base elements and primitives.
  *
- * Two themes from one token set. The root carries `data-theme="light"` or
- * `"dark"` once the viewer picks; with no attribute the OS preference wins.
- * Every rule below reads a token — no page hard-codes a colour.
+ * One token set carries both themes: each colour is written once as
+ * light-dark(light, dark), and the only thing a theme changes is
+ * `color-scheme`. With no attribute the OS decides; data-theme overrides it.
  *
- * The shape language is bento: discrete rounded cards floating on a soft
- * ground, generous radii, pill-shaped badges and nav items, and status
- * carried by soft tinted panels rather than heavy borders.
+ * Red, amber and green mean overdue, due soon and clear. Nothing else uses
+ * them, with one exception: buttons that destroy something are red. An error
+ * message or an "approved" badge is not a document status, so it is ink.
+ *
+ * Page layouts live in app.css and introduce no colour of their own.
  */
 
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
 
-  --bg:            #f4f5f8;   /* the ground the cards float on */
-  --bg-subtle:     #fafbfc;
-  --surface:       #ffffff;   /* cards */
-  --surface-hover: #f5f6f9;
-  --surface-sunk:  #f4f5f8;
-  --border:        #ebedf1;
-  --border-strong: #d9dde4;
+  /* ground and surfaces */
+  --bg:             light-dark(#f3f4f6, #0e1013);
+  --surface:        light-dark(#ffffff, #17191d);   /* cards, list groups */
+  --surface-raised: light-dark(#ffffff, #1e2126);   /* dialogs, toasts */
+  --surface-sunk:   light-dark(#eceef1, #24272d);   /* wells, neutral badges */
+  --surface-hover:  light-dark(#f6f7f9, #1e2126);
+  --surface-press:  light-dark(#eceef1, #272a30);
 
-  --text:        #101828;
-  --text-muted:  #667085;
-  --text-faint:  #98a2b3;
+  /* lines. Separators may be faint; a control's edge may not (3:1). */
+  --line:         light-dark(#e4e6ea, #2a2d33);
+  --line-strong:  light-dark(#cfd3da, #3d424a);
+  --line-control: light-dark(#868d98, #6f7681);
 
-  --accent:       #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-text:  #ffffff;
-  --accent-soft:  #eff4ff;
-  --accent-line:  #b2ccff;
+  /* ink. All three pass AA on every surface above. */
+  --text:       light-dark(#14171c, #eceef1);
+  --text-muted: light-dark(#4d5460, #b0b6c0);
+  --text-faint: light-dark(#5f6672, #9aa1ad);
 
-  /* Status is semantic, not decorative: red is overdue, amber is due soon,
-     green is clear. Nothing else in the interface uses these hues. */
-  --over:      #d92d20;
-  --over-text: #b42318;
-  --over-soft: #fef3f2;
-  --soon:      #dc6803;
-  --soon-text: #b54708;
-  --soon-soft: #fffaeb;
-  --ok:        #039855;
-  --ok-text:   #027a48;
-  --ok-soft:   #ecfdf3;
+  /* Accent: the blue of the strip on a number plate. */
+  --accent:       light-dark(#1f4fbf, #8fb2ff);
+  --accent-hover: light-dark(#183f9c, #a9c4ff);
+  --accent-text:  light-dark(#ffffff, #0b1530);
+  --accent-soft:  light-dark(#e6edfb, #1d2a47);
 
-  /* Ink-tinted and soft — cards lift off the ground rather than being
-     outlined. On dark the same role is carried by depth, not a hairline. */
-  --shadow-sm: 0 1px 2px rgba(16, 24, 40, .04), 0 1px 3px rgba(16, 24, 40, .04);
-  --shadow-md: 0 2px 4px rgba(16, 24, 40, .04), 0 6px 16px rgba(16, 24, 40, .06);
-  --shadow-lg: 0 12px 40px rgba(16, 24, 40, .16);
+  /* status. The base colour is for marks and bars, -text for words, -soft for
+     the panel behind them. */
+  --over:      light-dark(#cf3126, #ff6b60);
+  --over-text: light-dark(#a3211a, #ff9d95);
+  --over-soft: light-dark(#fcebe9, #3a1d1c);
+  --soon:      light-dark(#c47208, #e5a33a);
+  --soon-text: light-dark(#824a03, #f2bf66);
+  --soon-soft: light-dark(#fbf0da, #35290f);
+  --ok:        light-dark(#1f8a50, #4cc27f);
+  --ok-text:   light-dark(#14673a, #83d9a7);
+  --ok-soft:   light-dark(#e4f4ea, #15301f);
 
-  --radius-sm:   8px;
-  --radius:      10px;
-  --radius-lg:   16px;
-  --radius-pill: 100px;
+  --danger:       light-dark(#c22a20, #c93a30);     /* destructive button */
+  --danger-hover: light-dark(#a3211a, #b23128);
+  --danger-text:  #ffffff;
 
-  --font: "Inter var", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI",
-          Roboto, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, "Liberation Mono", monospace;
+  /* The number plate keeps its own colours: a plate is white at night too,
+     only dimmed so it does not glare. */
+  --plate-bg:   light-dark(#ffffff, #dfe2e7);
+  --plate-text: #14171c;
+  --plate-edge: light-dark(#8b919b, #dfe2e7);
+  --plate-blue: #1f4fbf;
+
+  /* Inverse ink, for the dev-mode banner and toasts. */
+  --inverse:      light-dark(#1b1e24, #eceef1);
+  --inverse-text: light-dark(#ffffff, #14171c);
+
+  /* type: size, leading and tracking are chosen together. Large text is set
+     tighter, small text slightly looser. 12px is the floor. */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", "Segoe UI",
+          Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  /* Faces that already ship with the OS and look like stamped plates. */
+  --font-plate: "DIN Alternate", Bahnschrift, "SF Pro Text", -apple-system,
+                Roboto, sans-serif;
+
+  --fs-xs: .75rem;     --lh-xs: 1.4;   --tr-xs: .006em;
+  --fs-sm: .8125rem;   --lh-sm: 1.45;  --tr-sm: .002em;
+  --fs-md: .9375rem;   --lh-md: 1.5;   --tr-md: -.004em;
+  --fs-lg: 1.0625rem;  --lh-lg: 1.35;  --tr-lg: -.012em;
+  --fs-xl: 1.3125rem;  --lh-xl: 1.25;  --tr-xl: -.016em;
+  --fs-2xl: 1.75rem;   --lh-2xl: 1.15; --tr-2xl: -.022em;
+  --fs-3xl: 2.25rem;   --lh-3xl: 1.05; --tr-3xl: -.028em;
+
+  /* spacing */
+  --sp-1: .25rem; --sp-2: .5rem;  --sp-3: .75rem; --sp-4: 1rem;
+  --sp-5: 1.25rem; --sp-6: 1.5rem; --sp-8: 2rem;  --sp-10: 2.5rem; --sp-12: 3rem;
+
+  /* shape */
+  --r-sm: 6px; --r-md: 9px; --r-lg: 14px; --r-xl: 20px; --r-pill: 999px;
+
+  /* elevation: a card sits on the ground, a dialog floats over it */
+  --shade-1: light-dark(rgb(18 24 38 / .05), rgb(0 0 0 / .3));
+  --shade-2: light-dark(rgb(18 24 38 / .16), rgb(0 0 0 / .55));
+  --elev-1: 0 1px 2px var(--shade-1);
+  --elev-2: 0 2px 6px var(--shade-1), 0 8px 24px var(--shade-1);
+  --elev-3: 0 4px 12px var(--shade-1), 0 24px 64px var(--shade-2);
+  --scrim-color: light-dark(rgb(18 22 30 / .38), rgb(0 0 0 / .55));
+
+  /* material: chrome that content scrolls beneath */
+  --material: light-dark(rgb(250 250 252 / .78), rgb(22 24 28 / .76));
+  --material-blur: blur(20px) saturate(180%);
+
+  /* motion. Only transform and opacity move, so changing the theme repaints
+     once instead of fading every element. */
+  --ease-out:    cubic-bezier(.23, 1, .32, 1);
+  --ease-in-out: cubic-bezier(.77, 0, .175, 1);
+  --ease-drawer: cubic-bezier(.32, .72, 0, 1);
+  --dur-press: 120ms;
+  --dur-fast:  160ms;
+  --dur-pop:   200ms;
+  --dur-enter: 260ms;
+  --dur-exit:  150ms;
+
+  /* sizes shared by controls and the shell */
+  --control: 2.375rem;
+  --control-sm: 2rem;
+  --tabbar: 3.5rem;
 }
 
-/* Dark values, defined once and applied by either route. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg:            #0a0d13;
-    --bg-subtle:     #0f141d;
-    --surface:       #151a23;
-    --surface-hover: #1c2230;
-    --surface-sunk:  #10151d;
-    --border:        #222a36;
-    --border-strong: #323b4a;
-    --text:          #e6edf3;
-    --text-muted:    #8b949e;
-    --text-faint:    #6b7482;
-    --accent:        #4493f8;
-    --accent-hover:  #69a9fa;
-    --accent-text:   #0b0f17;
-    --accent-soft:   #10233d;
-    --accent-line:   #1f4370;
-    --over:      #f85149;
-    --over-text: #ff8078;
-    --over-soft: #2a1416;
-    --soon:      #d29922;
-    --soon-text: #e3b341;
-    --soon-soft: #271d0e;
-    --ok:        #3fb950;
-    --ok-text:   #56d364;
-    --ok-soft:   #0f2417;
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, .35);
-    --shadow-md: 0 2px 4px rgba(0, 0, 0, .3), 0 6px 16px rgba(0, 0, 0, .35);
-    --shadow-lg: 0 12px 40px rgba(0, 0, 0, .6);
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"]  { color-scheme: dark; }
+
+@media (pointer: coarse) {
+  :root { --control: 2.75rem; --control-sm: 2.75rem; }
+}
+@media (prefers-contrast: more) {
+  :root {
+    --text-muted: var(--text);
+    --text-faint: var(--text);
+    --line: var(--line-control);
+    --line-strong: var(--text);
+    --line-control: var(--text);
+    --material: var(--surface);
+    --material-blur: none;
   }
 }
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg:            #0a0d13;
-  --bg-subtle:     #0f141d;
-  --surface:       #151a23;
-  --surface-hover: #1c2230;
-  --surface-sunk:  #10151d;
-  --border:        #222a36;
-  --border-strong: #323b4a;
-  --text:          #e6edf3;
-  --text-muted:    #8b949e;
-  --text-faint:    #6b7482;
-  --accent:        #4493f8;
-  --accent-hover:  #69a9fa;
-  --accent-text:   #0b0f17;
-  --accent-soft:   #10233d;
-  --accent-line:   #1f4370;
-  --over:      #f85149;
-  --over-text: #ff8078;
-  --over-soft: #2a1416;
-  --soon:      #d29922;
-  --soon-text: #e3b341;
-  --soon-soft: #271d0e;
-  --ok:        #3fb950;
-  --ok-text:   #56d364;
-  --ok-soft:   #0f2417;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .35);
-  --shadow-md: 0 2px 4px rgba(0, 0, 0, .3), 0 6px 16px rgba(0, 0, 0, .35);
-  --shadow-lg: 0 12px 40px rgba(0, 0, 0, .6);
+@media (prefers-reduced-transparency: reduce) {
+  :root { --material: var(--surface); --material-blur: none; }
 }
 
 /* ── base ─────────────────────────────────────────────────────────────── */
 
 *, *::before, *::after { box-sizing: border-box; }
 
+html { scrollbar-gutter: stable; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* A modal owns the screen, so the page behind it holds still. */
+html:has(dialog[open]) { overflow: hidden; }
+
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font);
-  font-size: 14px;
-  line-height: 1.5;
+  background: var(--bg); color: var(--text);
+  font-family: var(--font); font-size: var(--fs-md);
+  line-height: var(--lh-md); letter-spacing: var(--tr-md);
+  font-synthesis: none;
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
 }
 
-h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -.011em; line-height: 1.25; }
-h1 { font-size: 20px; }
-h2 { font-size: 16px; }
-h3 { font-size: 14px; }
-p { margin: 0 0 10px; }
-a { color: var(--accent); text-underline-offset: 2px; }
+h1, h2, h3 { margin: 0; font-weight: 650; text-wrap: balance; }
+h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); letter-spacing: var(--tr-2xl); }
+h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); letter-spacing: var(--tr-lg); }
+h3 { font-size: var(--fs-md); line-height: var(--lh-md); letter-spacing: var(--tr-md); }
+p { margin: 0 0 var(--sp-3); text-wrap: pretty; }
+a { color: var(--accent); text-underline-offset: .18em; text-decoration-thickness: from-font; }
 img { display: block; max-width: 100%; }
 dl, dd { margin: 0; }
+b, strong { font-weight: 600; }
+code { font-family: var(--font-mono); font-size: max(.92em, .75rem); letter-spacing: 0; }
+button, input, select, textarea { font: inherit; letter-spacing: inherit; }
+button { color: inherit; }
+button, a, label, summary { touch-action: manipulation; }
 
-:focus { outline: none; }
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: 3px;
-}
-::selection { background: var(--accent-soft); }
-
-.muted { color: var(--text-muted); }
-.mono  { font-family: var(--font-mono); }
-.num   { font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+/* Focused by script to announce it, never by Tab, so no ring. */
+[tabindex="-1"]:focus-visible { outline: none; }
+::selection { background: var(--accent-soft); color: var(--text); }
 
 /* An author `display` rule outranks the UA sheet's [hidden], so anything
    toggled with el.hidden needs this to actually disappear. */
 [hidden] { display: none !important; }
 
+.muted { color: var(--text-muted); }
+.faint { color: var(--text-faint); }
+.small { font-size: var(--fs-sm); line-height: var(--lh-sm); letter-spacing: var(--tr-sm); }
+.mono  { font-family: var(--font-mono); letter-spacing: 0; }
+.num   { font-variant-numeric: tabular-nums; }
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+.icon { display: block; flex: none; }
+
 /* ── buttons ──────────────────────────────────────────────────────────── */
 
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-  height: 36px; padding: 0 15px;
-  border: 1px solid var(--border-strong); border-radius: var(--radius-pill);
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+  min-height: var(--control); padding: 0 .9rem;
+  border: 1px solid var(--line-strong); border-radius: var(--r-md);
   background: var(--surface); color: var(--text);
-  font: inherit; font-size: 13px; font-weight: 550; line-height: 1;
-  text-decoration: none; white-space: nowrap; cursor: pointer;
-  transition: background .14s ease, border-color .14s ease, transform .14s ease;
+  font-size: var(--fs-sm); font-weight: 600; line-height: 1; letter-spacing: var(--tr-sm);
+  text-decoration: none; white-space: nowrap; cursor: pointer; user-select: none;
+  transition: transform var(--dur-fast) var(--ease-out);
 }
-.btn:hover { background: var(--surface-hover); }
-.btn:active { transform: translateY(.5px); }
-.btn:disabled { opacity: .5; cursor: not-allowed; }
-.btn svg { display: block; flex: none; }
+.btn:active { transform: scale(.97); background: var(--surface-press); transition-duration: 80ms; }
 
-.btn-primary {
-  background: var(--accent); border-color: var(--accent); color: var(--accent-text);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 30%, transparent);
-}
-.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn-primary { background: var(--accent); border-color: transparent; color: var(--accent-text); }
+.btn-primary:active { background: var(--accent-hover); }
+.btn-ghost { background: transparent; border-color: transparent; color: var(--text-muted); }
+.btn-danger { color: var(--over-text); }
+.btn-danger-solid { background: var(--danger); border-color: transparent; color: var(--danger-text); }
+.btn-danger-solid:active { background: var(--danger-hover); }
 
-.btn-ghost {
-  background: transparent; border-color: transparent; color: var(--text-muted);
-}
-.btn-ghost:hover { background: var(--surface-hover); color: var(--text); }
-
-.btn-danger { color: var(--over-text); border-color: var(--border-strong); }
-.btn-danger:hover { background: var(--over-soft); border-color: var(--over); }
-.btn-danger-solid { background: var(--over); border-color: var(--over); color: #fff; }
-.btn-danger-solid:hover { filter: brightness(1.08); }
-
-.btn-sm { height: 30px; padding: 0 12px; font-size: 12px; }
+.btn-sm { min-height: var(--control-sm); padding: 0 .7rem; }
 .btn-block { width: 100%; }
-.btn-icon { width: 36px; padding: 0; }
 
-/* ── forms ────────────────────────────────────────────────────────────── */
+.btn:disabled, .iconbtn:disabled { cursor: not-allowed; }
+.btn:disabled:not([aria-busy="true"]), .iconbtn:disabled:not([aria-busy="true"]) { opacity: .5; }
 
-.field { display: flex; flex-direction: column; gap: 6px; }
-.field > label { font-size: 12px; font-weight: 550; color: var(--text-muted); }
-.field .hint { font-size: 11px; color: var(--text-faint); }
-.field .req { color: var(--over-text); }
+/* Submitting: the label keeps its width under a spinner, so nothing jumps. */
+[aria-busy="true"].btn, [aria-busy="true"].iconbtn { cursor: progress; }
+[aria-busy="true"].btn > *, [aria-busy="true"].iconbtn > * { visibility: hidden; }
+.btn[aria-busy="true"] { color: transparent; }
+[aria-busy="true"].btn::after, [aria-busy="true"].iconbtn::after {
+  content: ""; position: absolute; inset: 0; margin: auto;
+  width: 1rem; height: 1rem; border-radius: 50%;
+  border: 2px solid var(--text-muted); border-right-color: transparent;
+  animation: spin .6s linear infinite;
+}
+.btn-primary[aria-busy="true"]::after { border-color: var(--accent-text); border-right-color: transparent; }
+.btn-danger-solid[aria-busy="true"]::after { border-color: var(--danger-text); border-right-color: transparent; }
+@keyframes spin { to { transform: rotate(1turn); } }
+
+/* An icon on its own. The hit area grows to 44px on touch; the glyph does not. */
+.iconbtn {
+  position: relative; display: inline-grid; place-items: center; flex: none;
+  width: var(--control-sm); height: var(--control-sm); padding: 0;
+  border: 0; border-radius: var(--r-md); background: none;
+  color: var(--text-muted); text-decoration: none; cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.iconbtn:active { transform: scale(.94); background: var(--surface-press); transition-duration: 80ms; }
+
+/* ── form controls ────────────────────────────────────────────────────── */
+
+.field { display: flex; flex-direction: column; gap: .375rem; min-width: 0; }
+.field > label, .field > .label {
+  font-size: var(--fs-sm); font-weight: 600; line-height: var(--lh-sm); color: var(--text);
+}
+.optional { font-weight: 400; color: var(--text-muted); }
+.hint { font-size: var(--fs-xs); line-height: var(--lh-xs); letter-spacing: var(--tr-xs); color: var(--text-muted); }
 
 .input, .select, textarea.input {
-  width: 100%; height: 38px; padding: 0 13px;
-  border: 1px solid var(--border-strong); border-radius: var(--radius);
+  width: 100%; min-width: 0; min-height: var(--control); padding: 0 .75rem;
+  border: 1px solid var(--line-control); border-radius: var(--r-md);
   background: var(--surface); color: var(--text);
-  font: inherit; font-size: 13.5px;
-  transition: border-color .14s ease, box-shadow .14s ease;
+  font-size: var(--fs-md); letter-spacing: var(--tr-md);
 }
+textarea.input { padding-block: .6rem; line-height: var(--lh-md); }
+input[type="date"].input { font-variant-numeric: tabular-nums; -webkit-appearance: none; appearance: none; }
+input[type="date"].input::-webkit-date-and-time-value { text-align: left; }
 .select {
-  padding-right: 30px; appearance: none;
+  appearance: none; padding-right: 2rem;
   background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
                     linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position: right 14px top 17px, right 9px top 17px;
-  background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
+  background-position: right 15px center, right 10px center;
+  background-size: 5px 5px; background-repeat: no-repeat;
 }
-.input::placeholder { color: var(--text-faint); }
-.input:hover, .select:hover { border-color: var(--text-faint); }
-.input:focus-visible, .select:focus-visible {
-  border-color: var(--accent); outline: none;
-  box-shadow: 0 0 0 3px var(--accent-soft);
+.input::placeholder { color: var(--text-faint); opacity: 1; }
+.input:focus-visible, .select:focus-visible { outline-offset: 0; border-radius: var(--r-md); }
+.input:disabled, .select:disabled { opacity: .55; cursor: not-allowed; }
+/* Red is for lapsed documents. A mistake in a form is a heavier edge, an icon
+   and a sentence. */
+.input[aria-invalid="true"], .select[aria-invalid="true"] {
+  border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text);
 }
-.input[aria-invalid="true"] { border-color: var(--over); }
-.input[aria-invalid="true"]:focus-visible { box-shadow: 0 0 0 3px var(--over-soft); }
-.field-error { font-size: 11.5px; color: var(--over-text); }
+.field-error {
+  display: flex; gap: .35rem; align-items: flex-start;
+  font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: 550; color: var(--text);
+}
+.field-error .icon { margin-top: .1rem; }
 
+/* An input with a leading icon: .inputwrap > svg.icon + input.input */
+.inputwrap { position: relative; display: block; }
+.inputwrap > .icon {
+  position: absolute; left: .7rem; top: 50%; translate: 0 -50%;
+  color: var(--text-muted); pointer-events: none;
+}
+.inputwrap > .input { padding-left: 2.25rem; }
+
+/* iOS zooms the page when a focused field is smaller than 16px. */
+@media (pointer: coarse) {
+  .input, .select, textarea.input { font-size: 1rem; }
+}
+
+/* Segmented control, over radios, links or aria-pressed buttons. */
 .seg {
-  display: inline-flex; padding: 3px; gap: 2px;
-  border-radius: var(--radius-pill); background: var(--surface-sunk);
+  display: inline-flex; max-width: 100%; padding: 2px; gap: 2px;
+  border-radius: calc(var(--r-md) + 1px); background: var(--surface-sunk);
 }
 .seg-opt {
-  display: inline-flex; align-items: center; padding: 5px 13px;
-  border-radius: var(--radius-pill); font-size: 12.5px;
-  cursor: pointer; color: var(--text-muted); text-decoration: none;
-  transition: background .14s ease, color .14s ease;
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+  min-height: calc(var(--control) - 6px); padding: 0 .8rem;
+  border: 0; border-radius: calc(var(--r-md) - 1px); background: none;
+  font-size: var(--fs-sm); font-weight: 550; line-height: 1.2; letter-spacing: var(--tr-sm);
+  color: var(--text-muted); text-decoration: none; white-space: nowrap; cursor: pointer;
 }
-.seg-opt:hover { color: var(--text); }
-.seg-opt input { position: absolute; opacity: 0; width: 0; height: 0; }
-.seg-opt:has(input:checked), .seg-opt[aria-current='page'] {
-  background: var(--surface); color: var(--text);
-  font-weight: 600; box-shadow: var(--shadow-sm);
+.seg-opt input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.seg-opt:active { color: var(--text); }
+.seg-opt:has(input:checked), .seg-opt[aria-current="page"], .seg-opt[aria-pressed="true"] {
+  background: light-dark(var(--surface), var(--line-strong));
+  color: var(--text); box-shadow: var(--elev-1);
 }
 .seg-opt:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.seg-block { display: flex; }
+.seg-block > .seg-opt { flex: 1; padding-inline: .4rem; }
+@media (pointer: coarse) { .seg-opt { min-height: 2.75rem; min-width: 2.75rem; } }
 
-/* ── surfaces ─────────────────────────────────────────────────────────── */
+/* ── cards and list groups ────────────────────────────────────────────── */
 
-/* The bento card: a discrete panel lifted off the ground. Borders are a
-   faint seam, not the thing that defines the edge — the shadow does that. */
 .card {
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--r-lg); box-shadow: var(--elev-1);
 }
-.card-pad { padding: 18px 20px; }
+.card-pad { padding: var(--sp-5); }
 .card-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 15px 20px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: .1rem var(--sp-3);
+  flex-wrap: wrap; padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--line);
 }
-.card-head h2 { font-size: 14px; }
-.card-head .sub { font-size: 12px; font-weight: 400; color: var(--text-muted); }
+.card-head .sub { font-size: var(--fs-sm); color: var(--text-muted); }
+
+/* Rows inside a card: .card.list > .list-row. A row that does something is an
+   <a> or <button> and lights up; the hairline is inset like a settings list. */
+.list { overflow: hidden; }
+.list-row {
+  position: relative;
+  display: flex; align-items: center; gap: var(--sp-4);
+  width: 100%; min-height: 3.5rem; padding: var(--sp-3) var(--sp-5);
+  border: 0; background: none; color: inherit; text-align: left; text-decoration: none;
+}
+.list-row + .list-row::before {
+  content: ""; position: absolute; top: 0; left: var(--sp-5); right: 0;
+  border-top: 1px solid var(--line);
+}
+.list-main { flex: 1; min-width: 0; }
+.list-title { font-weight: 600; color: var(--text); text-decoration: none; }
+.list-sub { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-muted); }
+a.list-row, button.list-row { cursor: pointer; }
+a.list-row:active, button.list-row:active { background: var(--surface-press); }
+a.list-row:focus-visible, button.list-row:focus-visible { outline-offset: -3px; border-radius: var(--r-md); }
 
 /* ── badges ───────────────────────────────────────────────────────────── */
 
+/* over / soon / ok speak about a document's expiry and nothing else.
+   Accounts, recipients and roles use mute or accent. */
 .badge {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 3px 9px; border-radius: var(--radius-pill);
-  font-size: 11.5px; font-weight: 600; line-height: 1.45;
+  display: inline-flex; align-items: center; gap: .25rem;
+  padding: .16rem .5rem; border-radius: var(--r-sm);
+  font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-xs); letter-spacing: var(--tr-xs);
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .badge-over   { background: var(--over-soft); color: var(--over-text); }
@@ -276,31 +369,233 @@ dl, dd { margin: 0; }
 .badge-mute   { background: var(--surface-sunk); color: var(--text-muted); }
 .badge-accent { background: var(--accent-soft); color: var(--accent); }
 
-/* ── dialog ───────────────────────────────────────────────────────────── */
+.plain  { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.na     { color: var(--text-faint); }
+.struck { color: var(--text-faint); text-decoration: line-through; font-variant-numeric: tabular-nums; }
+.t-overdue, .t-over { color: var(--over-text); }
+.t-soon    { color: var(--soon-text); }
+.t-ok      { color: var(--ok-text); }
+.t-snoozed { color: var(--text-muted); }
 
-.backdrop {
-  position: fixed; inset: 0; z-index: 40;
-  display: grid; place-items: center; padding: 16px;
-  background: rgba(16, 24, 40, .4);
-  backdrop-filter: blur(3px);
+/* ── number plates ────────────────────────────────────────────────────── */
+
+/* The one decorative idea in the interface. The mark stays a single text node
+   so it can be found, selected and copied as written. */
+.plate {
+  display: inline-flex; align-items: stretch; flex: none; max-width: 100%;
+  overflow: hidden; vertical-align: middle;
+  border: 1px solid var(--plate-edge); border-radius: .3em;
+  background: var(--plate-bg); color: var(--plate-text);
+  font-family: var(--font-plate); font-weight: 700; font-variant-numeric: tabular-nums;
+  line-height: 1; letter-spacing: .055em; white-space: nowrap; text-decoration: none;
 }
-.dialog {
-  width: min(470px, 100%); max-height: 90vh; overflow-y: auto;
-  padding: 22px; border-radius: var(--radius-lg);
-  background: var(--surface); box-shadow: var(--shadow-lg);
-}
-.dialog h2 { margin-bottom: 5px; }
-.dialog-sub { font-size: 12.5px; color: var(--text-muted); margin-bottom: 18px; }
-.dialog form { display: flex; flex-direction: column; gap: 15px; }
-.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+.plate::before { content: ""; flex: none; width: .42em; background: var(--plate-blue); }
+.plate-text { padding: .3em .5em .26em .45em; overflow: hidden; text-overflow: ellipsis; }
+.plate-sm { font-size: .75rem; }
+.plate-md { font-size: .9375rem; }
+.plate-lg { font-size: 1.375rem; }
+a.plate { transition: transform var(--dur-fast) var(--ease-out); }
+a.plate:active { transform: scale(.97); }
 
 /* ── tables ───────────────────────────────────────────────────────────── */
 
-.table { width: 100%; border-collapse: collapse; font-size: 13px; }
+/* Positioned, so an .sr-only inside is clipped with it and cannot widen the page. */
+.scroll-x { position: relative; overflow-x: auto; overscroll-behavior-x: contain; }
+.card.scroll-x { border-radius: var(--r-lg); }
+.table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); letter-spacing: var(--tr-sm); }
 .table th {
-  text-align: left; padding: 11px 16px;
-  font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
-  color: var(--text-muted); background: var(--surface-sunk);
+  text-align: left; padding: .65rem var(--sp-4); white-space: nowrap;
+  font-size: var(--fs-xs); font-weight: 600; letter-spacing: var(--tr-xs); color: var(--text-muted);
+  border-bottom: 1px solid var(--line);
 }
-.table td { padding: 12px 16px; border-top: 1px solid var(--border); }
-.table tbody tr:hover { background: var(--surface-hover); }
+.table td { padding: .7rem var(--sp-4); border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.table tbody tr:first-child td { border-top: 0; }
+.table th:first-child, .table td:first-child { padding-left: var(--sp-5); }
+.table th:last-child, .table td:last-child { padding-right: var(--sp-5); }
+
+/* ── empty, flash, toast, progress ────────────────────────────────────── */
+
+.empty { padding: var(--sp-12) var(--sp-6); text-align: center; color: var(--text-muted); }
+.empty > .icon { margin: 0 auto var(--sp-3); color: var(--text-faint); }
+.empty h2 { margin-bottom: var(--sp-1); color: var(--text); }
+.empty p { max-width: 26rem; margin-inline: auto; margin-bottom: 0; }
+.empty .btn { margin-top: var(--sp-4); }
+
+/* What the last action did. Ink and an icon, never a status colour. */
+.flash {
+  display: flex; align-items: flex-start; gap: .6rem;
+  margin: 0 0 var(--sp-5); padding: .7rem var(--sp-4);
+  border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  background: var(--surface); color: var(--text);
+  font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere;
+}
+.flash .icon { color: var(--accent); margin-top: .06rem; }
+.flash-error { border-color: var(--text); font-weight: 550; }
+.flash-error .icon { color: var(--text); }
+
+/* PitStop.toast("Link copied") */
+.toasts {
+  position: fixed; z-index: 60; left: 50%; bottom: calc(var(--sp-6) + env(safe-area-inset-bottom));
+  translate: -50% 0; display: grid; justify-items: center; gap: var(--sp-2);
+  width: max-content; max-width: calc(100vw - 2rem); pointer-events: none;
+}
+.toast {
+  padding: .65rem var(--sp-4); border-radius: var(--r-md);
+  background: var(--inverse); color: var(--inverse-text); box-shadow: var(--elev-2);
+  font-size: var(--fs-sm); font-weight: 550; line-height: var(--lh-sm);
+  transition: opacity var(--dur-pop) var(--ease-out), transform var(--dur-pop) var(--ease-out);
+}
+.toast[data-leaving] { opacity: 0; transform: translateY(.5rem); }
+@starting-style { .toast { opacity: 0; transform: translateY(1rem); } }
+
+/* <progress class="progress">, or .progress > span with a width. */
+.progress {
+  display: block; width: 100%; height: 6px; overflow: hidden;
+  appearance: none; border: 0; border-radius: var(--r-pill); background: var(--surface-sunk);
+}
+.progress::-webkit-progress-bar { background: var(--surface-sunk); }
+.progress::-webkit-progress-value { background: var(--accent); border-radius: var(--r-pill); }
+.progress::-moz-progress-bar { background: var(--accent); border-radius: var(--r-pill); }
+.progress > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+
+/* ── dialog and sheet ─────────────────────────────────────────────────── */
+
+/* <dialog class="dialog">
+ *   <div class="dialog-head" data-sheet-handle> … </div>
+ *   <div class="dialog-body"> … </div>
+ * </dialog>
+ *
+ * Open and close through PitStop.dialog (app.js). A centred panel on a wide
+ * screen; below 640px a bottom sheet whose position app.js owns, because it
+ * has to follow a finger and be caught mid-flight. data-instant skips the
+ * animation and is set for anything started from the keyboard. */
+.dialog {
+  width: min(29rem, calc(100vw - 2rem)); max-width: none;
+  max-height: min(46rem, calc(100dvh - 2rem));
+  padding: 0; border: 0; border-radius: var(--r-xl); overflow: hidden;
+  background: var(--surface-raised); color: var(--text); box-shadow: var(--elev-3);
+  opacity: 0; transform: scale(.97);
+  transition: opacity var(--dur-exit) var(--ease-out), transform var(--dur-exit) var(--ease-out),
+              display var(--dur-exit) allow-discrete, overlay var(--dur-exit) allow-discrete;
+}
+.dialog[open] {
+  display: flex; flex-direction: column; opacity: 1; transform: none;
+  transition-duration: var(--dur-enter);
+}
+.dialog::backdrop {
+  background: var(--scrim-color); opacity: 0;
+  transition: opacity var(--dur-exit) var(--ease-out),
+              display var(--dur-exit) allow-discrete, overlay var(--dur-exit) allow-discrete;
+}
+.dialog[open]::backdrop { opacity: var(--scrim, 1); transition-duration: var(--dur-enter); }
+@starting-style {
+  .dialog[open] { opacity: 0; transform: scale(.97); }
+  .dialog[open]::backdrop { opacity: 0; }
+}
+.dialog[data-instant], .dialog[data-instant]::backdrop { transition: none; }
+
+.dialog-head {
+  position: relative; flex: none; padding: var(--sp-5) var(--sp-5) var(--sp-3);
+  padding-right: 4rem;
+}
+.dialog-close { position: absolute; top: var(--sp-3); right: var(--sp-3); }
+.dialog-sub { margin: .35rem 0 0; font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-muted); }
+.dialog-body {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: var(--sp-2) var(--sp-5) var(--sp-5);
+}
+.dialog-lead { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-muted); }
+.dialog-lead b { color: var(--text); }
+.dialog form { display: flex; flex-direction: column; gap: var(--sp-4); margin: 0; }
+.dialog form + form { margin-top: var(--sp-5); padding-top: var(--sp-5); border-top: 1px solid var(--line); }
+.dialog-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+
+@media (max-width: 640px) {
+  .dialog {
+    margin: auto 0 0; width: 100%; max-height: calc(100dvh - 2.5rem - env(safe-area-inset-top));
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    /* The first shadow is solid and continues the panel below the screen, so
+       pulling the sheet up never shows a gap beneath it. */
+    box-shadow: 0 5rem 0 var(--surface-raised), var(--elev-3);
+    opacity: 1; transform: none; transition: none; will-change: transform;
+  }
+  .dialog::backdrop { transition: none; }
+  .dialog-head { padding-top: 1.75rem; touch-action: none; cursor: grab; user-select: none; }
+  .dialog-head:active { cursor: grabbing; }
+  .dialog-head::before {
+    content: ""; position: absolute; top: .55rem; left: 50%; translate: -50% 0;
+    width: 2.25rem; height: 5px; border-radius: var(--r-pill); background: var(--line-strong);
+  }
+  .dialog-close { top: 1.1rem; }
+  .dialog-body { padding-bottom: calc(var(--sp-5) + env(safe-area-inset-bottom)); }
+  .dialog-actions > .btn { flex: 1; }
+  .toasts { bottom: calc(var(--tabbar) + var(--sp-4) + env(safe-area-inset-bottom)); }
+  @starting-style { .dialog[open] { opacity: 1; transform: none; } }
+}
+
+/* ── hover: only where there is a pointer that can hover ──────────────── */
+
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:not(:disabled, :active) { background: var(--surface-hover); border-color: var(--line-control); }
+  .btn-primary:hover:not(:disabled, :active) { background: var(--accent-hover); border-color: transparent; }
+  .btn-ghost:hover:not(:disabled, :active) { background: var(--surface-press); border-color: transparent; color: var(--text); }
+  .btn-danger:hover:not(:disabled, :active) { background: var(--over-soft); border-color: var(--over); }
+  .btn-danger-solid:hover:not(:disabled, :active) { background: var(--danger-hover); border-color: transparent; }
+  .iconbtn:hover:not(:disabled, :active) { background: var(--surface-press); color: var(--text); }
+  .iconbtn.danger:hover:not(:disabled) { background: var(--over-soft); color: var(--over-text); }
+  .input:hover:not(:disabled), .select:hover:not(:disabled) { border-color: var(--text-muted); }
+  .seg-opt:hover { color: var(--text); }
+  a.list-row:hover, button.list-row:hover { background: var(--surface-hover); }
+  .list-title:any-link:hover { color: var(--accent); }
+  .table tbody tr:hover { background: var(--surface-hover); }
+}
+
+/* ── preferences ──────────────────────────────────────────────────────── */
+
+/* Movement goes, fades stay. app.js reads the same query and does not spring
+   the sheet; dragging it still follows the finger, because that is the
+   finger's motion and not ours. */
+@media (prefers-reduced-motion: reduce) {
+  .btn, .iconbtn, a.plate { transition: none; }
+  .btn:active, .iconbtn:active, a.plate:active { transform: none; }
+  .toast[data-leaving] { transform: none; }
+  @starting-style { .toast { transform: none; } }
+
+  .dialog, .dialog[open] { transform: none; }
+  .dialog {
+    opacity: 0;
+    transition: opacity var(--dur-exit) ease, display var(--dur-exit) allow-discrete,
+                overlay var(--dur-exit) allow-discrete;
+  }
+  .dialog[open] { opacity: 1; transition-duration: var(--dur-pop); }
+  .dialog::backdrop {
+    transition: opacity var(--dur-exit) ease, display var(--dur-exit) allow-discrete,
+                overlay var(--dur-exit) allow-discrete;
+  }
+  @starting-style { .dialog[open] { opacity: 0; transform: none; } }
+
+  [aria-busy="true"].btn::after, [aria-busy="true"].iconbtn::after {
+    border-color: currentColor; animation: breathe 1.4s ease-in-out infinite alternate;
+  }
+  .btn[aria-busy="true"]::after { border-color: var(--text-muted); }
+  .btn-primary[aria-busy="true"]::after { border-color: var(--accent-text); }
+  .btn-danger-solid[aria-busy="true"]::after { border-color: var(--danger-text); }
+  @keyframes breathe { from { opacity: .35; } }
+}
+
+@media (prefers-contrast: more) {
+  .dialog, .toast { border: 1px solid var(--text); }
+  .badge { outline: 1px solid currentColor; outline-offset: -1px; }
+  :focus-visible { outline-width: 3px; }
+}
+
+/* Windows high contrast drops backgrounds and shadows, so whatever relied on
+   them to be seen needs an edge. */
+@media (forced-colors: active) {
+  .badge, .dialog, .toast, .btn { border: 1px solid; }
+  .seg-opt:has(input:checked), .seg-opt[aria-current="page"], .seg-opt[aria-pressed="true"] {
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
+  .progress { border: 1px solid; }
+  .progress > span, .plate::before { forced-color-adjust: none; }
+}
