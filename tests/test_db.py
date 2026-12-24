@@ -8,6 +8,7 @@ that is not local or already holds vehicles this suite did not put there.
 
 import os
 from datetime import date, timedelta
+from unittest.mock import patch
 
 import psycopg2
 import pytest
@@ -184,3 +185,62 @@ def test_chat_save_and_retrieve(chat_user):
     save_turn(chat_user, "What expires soon?", "Your PUCC is due in 7 days.")
     assert get_message_count(chat_user) == 2
     assert {m["role"] for m in get_chat_context(chat_user)["messages"]} == {"user", "assistant"}
+
+
+# ── the sweep: its history, and a rehearsal ──────────────────────────────
+
+
+def test_the_newest_sweep_run_is_read(execute):
+    from db.client import get_last_sweep_run
+    execute("""INSERT INTO ops.job_runs (id, job_name, started_at, status, error_text) VALUES
+               (gen_random_uuid(), 'pitstop.reminder_sweep', '2199-01-01', 'error', 'TestError'),
+               (gen_random_uuid(), 'somebody.elses_job', '2199-01-02', 'ok', NULL)""")
+    try:
+        run = get_last_sweep_run()
+        assert (run["status"], run["error_text"]) == ("error", "TestError")
+        assert run["started_at"].tzinfo
+    finally:
+        execute("DELETE FROM ops.job_runs WHERE started_at > '2198-01-01'")
+
+
+def test_a_missing_history_table_reads_as_unknown(execute):
+    from db.client import get_last_sweep_run
+    execute("ALTER TABLE ops.job_runs RENAME TO job_runs_away")
+    try:
+        assert get_last_sweep_run() == {"status": "unknown"}
+    finally:
+        execute("ALTER TABLE ops.job_runs_away RENAME TO job_runs")
+
+
+def test_history_we_may_not_read_is_unknown():
+    from db import client
+    with client._conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SET ROLE pg_monitor")      # exists everywhere, owns nothing
+        conn.commit()
+        try:
+            with patch("db.client._conn") as borrowed:
+                borrowed.return_value.__enter__.return_value = conn
+                borrowed.return_value.__exit__.return_value = False
+                assert client.get_last_sweep_run() == {"status": "unknown"}
+        finally:
+            conn.rollback()
+            with conn.cursor() as cur:
+                cur.execute("RESET ROLE")
+
+
+def test_a_rehearsal_leaves_every_table_as_it_was(execute, monkeypatch):
+    from cron import reminder_sweep
+
+    def snapshot():
+        tables = execute("""SELECT table_schema || '.' || table_name FROM information_schema.tables
+                            WHERE table_schema IN ('public', 'ops') AND table_type = 'BASE TABLE'""")
+        return {t: execute(f"SELECT count(*), md5(string_agg(t::text, '|' ORDER BY t::text)) FROM {t} t")
+                for (t,) in tables}
+
+    monkeypatch.setattr(reminder_sweep, "load_dotenv", lambda: None)
+    before = snapshot()
+    assert {"public.reminder_log", "ops.job_runs"} <= set(before)
+    assert reminder_sweep.rehearse() > 0
+    reminder_sweep.run(["--dry-run"])
+    assert snapshot() == before

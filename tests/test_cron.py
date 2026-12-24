@@ -185,3 +185,98 @@ def test_a_broken_digest_does_not_lose_the_reminders(
     # The chat reminder went out and was logged before the digest was tried.
     mock_notify.assert_called_once()
     mock_log.assert_called_once()
+
+
+# ── rehearsal ────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def fleet():
+    """Two vehicles, several documents due, one snoozed and one already sent.
+    Yields every way out of the process, so a test can say none was used."""
+    today = date.today()
+    vehicles = [
+        _vehicle(id=71, nickname="City Hatch", registration_number="XX00AA1001",
+                 owner_name="Asha Menon",
+                 insurance_valid_until=today + timedelta(days=7),
+                 pucc_valid_until=today - timedelta(days=1),
+                 permit_valid_until=today),
+        _vehicle(id=72, nickname="Family Van", registration_number="XX00AB2002",
+                 owner_name="Ravi Das",
+                 fitness_valid_until=today - timedelta(days=15),
+                 mv_tax_valid_until=today + timedelta(days=200)),
+    ]
+    with patch("cron.reminder_sweep.db.get_all_vehicles_with_expiry", return_value=vehicles), \
+         patch("cron.reminder_sweep.db.is_snoozed",
+               side_effect=lambda vid, field: field == "permit_valid_until"), \
+         patch("cron.reminder_sweep.db.reminder_already_sent",
+               side_effect=lambda vid, field, expiry, offset: offset == 0), \
+         patch("cron.reminder_sweep.db.log_reminder") as log, \
+         patch("cron.reminder_sweep.notify") as chat, \
+         patch("cron.reminder_sweep.send_digest", return_value=True) as digest, \
+         patch("requests.post") as post, \
+         patch("db.client._conn") as conn, \
+         patch("cron.reminder_sweep.load_dotenv"):
+        yield {"log": log, "chat": chat, "digest": digest, "post": post, "conn": conn}
+
+
+def _lines(caplog, prefix):
+    return [r.getMessage().removeprefix(prefix) for r in caplog.records
+            if r.getMessage().startswith(prefix)]
+
+
+@pytest.mark.parametrize("argv, env", [(["--dry-run"], ""), ([], "1"), ([], "true")])
+def test_a_rehearsal_sends_and_writes_nothing(fleet, caplog, monkeypatch, argv, env):
+    from cron.reminder_sweep import run
+    monkeypatch.setenv("SWEEP_DRY_RUN", env)
+    with caplog.at_level("INFO"):
+        run(argv)
+    assert _lines(caplog, "Would send: ")
+    # _conn is what every writer goes through, run history included.
+    for way_out in fleet.values():
+        way_out.assert_not_called()
+
+
+@pytest.mark.parametrize("env", ["", "false", "0"])
+def test_a_scheduled_run_is_real(fleet, monkeypatch, env):
+    from cron.reminder_sweep import run
+    monkeypatch.setenv("SWEEP_DRY_RUN", env)     # blank is what a schedule passes
+    run()
+    for way_out in ("log", "chat", "digest", "conn"):
+        fleet[way_out].assert_called()
+
+
+def test_a_rehearsal_lists_exactly_what_the_sweep_then_sends(fleet, caplog):
+    from cron.reminder_sweep import rehearse, sweep
+    with caplog.at_level("INFO"):
+        assert rehearse() == sweep() > 1
+    assert _lines(caplog, "Would send: ") == _lines(caplog, "Sent: ")
+
+
+def test_a_rehearsal_names_nobody(fleet, caplog, capsys):
+    from cron.reminder_sweep import rehearse
+    with caplog.at_level("DEBUG"):
+        rehearse()
+    printed = capsys.readouterr()
+    output = caplog.text + printed.out + printed.err
+    assert "vehicle #71 insurance_valid_until offset=-7" in output
+    for private in ("XX00AA1001", "XX00AB2002", "XX00", "City Hatch", "Family Van",
+                    "Asha", "Ravi"):
+        assert private not in output
+
+
+def test_the_manual_trigger_rehearses_by_default():
+    from pathlib import Path
+
+    import yaml
+
+    text = (Path(__file__).parent.parent / ".github/workflows/reminder_sweep.yml").read_text()
+    workflow = yaml.safe_load(text)
+    triggers = workflow[True]                   # YAML 1.1 reads the key `on` as true
+    dry_run = triggers["workflow_dispatch"]["inputs"]["dry_run"]
+    assert triggers["schedule"]
+    assert dry_run["type"] == "boolean" and dry_run["default"] is True
+    steps = {s.get("name"): s for s in workflow["jobs"]["sweep"]["steps"]}
+    # No fallback value: one would turn the scheduled run into a rehearsal.
+    assert steps["Run reminder sweep"]["env"]["SWEEP_DRY_RUN"] == "${{ inputs.dry_run }}"
+    assert steps["Report failure to Discord"]["if"] == "failure() && !inputs.dry_run"

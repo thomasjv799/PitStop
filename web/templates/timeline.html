@@ -1,4 +1,6 @@
 {% extends "_shell.html" %}
+{% from "_macros.html" import plate %}
+{% from "_icons.html" import icon %}
 {% block title %}Timeline · PitStop{% endblock %}
 
 {% block main %}
@@ -6,14 +8,14 @@
   <div>
     <h1>Timeline</h1>
     <div class="sub">
-      {{ past }} days back to {{ future }} days ahead · {{ today_text }}
-      {%- if clear %} · {{ clear }} vehicle{{ '' if clear == 1 else 's' }} clear of the window{% endif %}
+      <span>{{ past }} days back to {{ future }} days ahead · {{ today_text }}
+      {%- if clear %} · {{ clear }} vehicle{{ '' if clear == 1 else 's' }} clear of the window{% endif %}</span>
     </div>
   </div>
 </div>
 
 {% if rows %}
-<div class="card scroll-x timeline-card">
+<div class="card scroll-x">
   <div class="tl-axis">
     <span></span>
     <div class="rail">
@@ -27,7 +29,7 @@
   <div class="tl-row">
     <a class="tl-label" href="/vehicles/{{ row.registration_number }}">
       <span class="vname">{{ row.nickname }}</span>
-      <span class="vreg">{{ row.registration_number }}</span>
+      {{ plate(row.registration_number, "sm") }}
     </a>
     <div class="rail" style="height:{{ row.marks | length * 30 }}px">
       <span class="nowline" style="left:{{ today_position }}%"></span>
@@ -48,6 +50,7 @@
 </p>
 {% else %}
 <div class="card empty">
+  {{ icon("calendar", 28) }}
   <h2>Nothing on the horizon</h2>
   <p>No document expires in the next {{ future }} days.</p>
 </div>

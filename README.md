@@ -112,7 +112,11 @@ takes effect on their next page load rather than whenever their session expires.
 paints a red banner on every page, because on a public URL it means anyone with
 the link is an administrator.
 
-Setup: **[docs/google-oauth.md](docs/google-oauth.md)**.
+`AUTH_MODE=mock` is a dummy single sign-on provider for trying the full flow
+locally. `AUTH_MODE=oidc` connects Okta, Entra ID, Auth0, Keycloak and others.
+
+Setup: **[docs/google-oauth.md](docs/google-oauth.md)** for Google,
+**[docs/sso.md](docs/sso.md)** for the dummy provider and everything else.
 
 ---
 
@@ -175,6 +179,7 @@ Then:
 python -m web                  # web app on :8000
 python main.py                 # Discord (+ Telegram if enabled)
 python -m cron.reminder_sweep  # run the sweep by hand
+python -m cron.reminder_sweep --dry-run  # list what it would send, send nothing
 pytest
 ```
 
@@ -234,10 +239,12 @@ RESEND_API_KEY          email digest; unset disables it entirely
 EMAIL_FROM / EMAIL_TO   sender, and the fallback recipient
 EMAIL_OFFSETS           which offsets earn an email (default -7,-1)
 
-AUTH_MODE               dev | google
+AUTH_MODE               dev | google | oidc | mock
+ALLOW_MOCK_SSO          1 to permit AUTH_MODE=mock (local trials only)
 SESSION_SECRET          required outside dev — and on any serverless host
 ADMIN_EMAIL             owner's Google address; approved as admin once
-OIDC_CLIENT_ID/SECRET   Google OAuth client
+OIDC_CLIENT_ID/SECRET   OAuth client at Google or the OIDC provider
+OIDC_ISSUER             the provider, when it is not Google
 OIDC_REDIRECT_URI       set behind a TLS-terminating proxy
 WEB_SOON_DAYS           "due soon" window (default 30)
 ```

@@ -1,6 +1,6 @@
 """The dashboard view model — pure functions, no database."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -561,3 +561,35 @@ def test_email_normalisation_trims_as_well_as_lowercases():
     assert service.normalise_email("  Ravi@Example.COM  ") == "ravi@example.com"
     assert service.validate_recipient(
         {"email": "  Ravi@Example.COM  "})["values"]["email"] == "ravi@example.com"
+
+
+# ── is the sweep still running? ──────────────────────────────────────────
+
+
+NOW = datetime(2026, 12, 25, 9, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("age, status, expected", [
+    (timedelta(hours=6), "ok", "ok"),
+    (timedelta(days=2), "ok", "ok"),
+    (timedelta(days=2, seconds=1), "ok", "stale"),
+    (timedelta(hours=6), "error", "failed"),
+    (timedelta(days=9), "error", "stale"),      # it failed, and then it stopped
+])
+def test_sweep_health(age, status, expected):
+    run = {"started_at": NOW - age, "status": status, "error_text": None}
+    assert service.sweep_health(run, NOW)["state"] == expected
+
+
+@pytest.mark.parametrize("run", [None, {}, {"status": "unknown"}])
+def test_not_knowing_about_the_sweep_is_not_a_failure(run):
+    assert service.sweep_health(run, NOW) == {"state": "unknown"}
+
+
+@pytest.mark.parametrize("stored, shown", [
+    ("OperationalError", "OperationalError"), (None, ""),
+    ("could not connect to db.example as postgres", ""),
+])
+def test_only_an_exception_class_is_shown(stored, shown):
+    run = {"started_at": NOW, "status": "error", "error_text": stored}
+    assert service.sweep_health(run, NOW)["error"] == shown

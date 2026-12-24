@@ -5,8 +5,9 @@ rows and hand them here; the templates only render what comes back.
 """
 
 import re
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any, Iterable, Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from web.config import (
     DOCUMENTS, REMINDER_OFFSETS, SOON_DAYS, TIMELINE_FUTURE, TIMELINE_PAST,
@@ -66,8 +67,6 @@ def next_offset(days: Optional[int]) -> Optional[int]:
 
 
 def offset_date(expiry: date, offset: int) -> date:
-    from datetime import timedelta
-
     return expiry + timedelta(days=offset)
 
 
@@ -199,6 +198,34 @@ def filter_rows(rows: Iterable[dict], scope: str) -> list[dict]:
     if scope == "attention":
         return [r for r in rows if r["worst"] in ATTENTION]
     return rows
+
+
+# ── where an action returns to ───────────────────────────────────────────
+
+
+def safe_back(raw: str) -> str:
+    """`raw` if it is a path on this site, otherwise `/`.
+
+    The value comes back to us in a form field, so it is untrusted. The raw
+    string is judged before anything is trimmed: browsers drop tabs and
+    newlines from a URL and read a backslash as a slash, so `/\\t/evil` and
+    `/\\\\evil` both mean `//evil`, which is another host.
+
+    An old notice or error is dropped, or it would reappear beside the new one.
+    """
+    if (
+        not raw.startswith("/")
+        or raw.startswith("//")
+        or "\\" in raw
+        or not raw.isprintable()
+    ):
+        return "/"
+    parts = urlsplit(raw)
+    query = urlencode([
+        (key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key not in ("notice", "error")
+    ])
+    return f"{parts.path}?{query}" if query else parts.path
 
 
 # ── the action queue (dashboard) ─────────────────────────────────────────
@@ -529,6 +556,45 @@ def blank_form() -> dict[str, str]:
         + tuple(f for f, _, _ in DOCUMENTS)
     )
     return {k: "" for k in keys}
+
+
+# ── is the sweep still running? ──────────────────────────────────────────
+
+
+# The sweep is daily, and GitHub can start it hours late. Two days is one
+# whole missed run.
+SWEEP_STALE_AFTER = timedelta(days=2)
+
+
+def sweep_health(run: Optional[dict], now: datetime) -> dict[str, Any]:
+    """Whether reminders are going out, judged by the newest recorded run.
+
+    `state` is ok, stale, failed or unknown. Unknown covers both "never
+    recorded" and "could not read", and is not a fault: a new installation has
+    no history, and the history table is optional.
+    """
+    started = (run or {}).get("started_at")
+    if not started:
+        return {"state": "unknown"}
+
+    # Staleness first: if it failed and then stopped, stopping is the news.
+    state = "ok"
+    if now - started > SWEEP_STALE_AFTER:
+        state = "stale"
+    elif run.get("status") == "error":
+        state = "failed"
+
+    # The sweep stores only an exception class here. Anything that does not
+    # look like one could hold personal data, so it is not shown.
+    error = run.get("error_text") or ""
+    # Both in server time, so the date and "days ago" agree with each other.
+    ran_on, today = started.astimezone().date(), now.astimezone().date()
+    return {
+        "state": state,
+        "when": format_long_date(ran_on),
+        "days": (today - ran_on).days,
+        "error": error if error.isidentifier() else "",
+    }
 
 
 # ── digest recipients ────────────────────────────────────────────────────

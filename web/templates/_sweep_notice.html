@@ -1,0 +1,20 @@
+{# Shown only when the sweep has stopped or failed. Not knowing is not a fault,
+   so "unknown" renders nothing. #}
+{% if sweep_health.state in ('stale', 'failed') %}
+<div class="flash flash-error" role="status" style="display:block">
+  {% if sweep_health.state == 'stale' %}
+  <p style="margin:0 0 4px"><strong>Reminders have stopped.</strong>
+    The daily sweep last ran on {{ sweep_health.when }}, {{ sweep_health.days }} days ago.
+    Until it runs again, nobody is told about documents that are about to expire.</p>
+  <p style="margin:0">GitHub pauses scheduled workflows after 60 days without repository activity.
+    An administrator can turn it back on: open the repository's Actions page on GitHub,
+    choose Reminder Sweep, and enable it.</p>
+  {% else %}
+  <p style="margin:0 0 4px"><strong>The last reminder sweep failed.</strong>
+    It ran on {{ sweep_health.when }}{% if sweep_health.error %} and stopped with {{ sweep_health.error }}{% endif %}.
+    Some reminders may not have gone out.</p>
+  <p style="margin:0">An administrator can open the failed run on the repository's Actions page on GitHub
+    to see why. Once it is fixed, run Reminder Sweep again with the rehearsal box cleared.</p>
+  {% endif %}
+</div>
+{% endif %}

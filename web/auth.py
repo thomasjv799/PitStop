@@ -1,8 +1,10 @@
 """Sign-in and the approval gate.
 
-`AUTH_MODE=google` runs Google's OIDC authorization-code flow. `dev`
-short-circuits it to DEV_USER so the app runs locally without a Google
-client. Both end in the same place: a `user` dict in the signed session.
+`AUTH_MODE=google` runs Google's OIDC authorization-code flow, and `oidc` the
+same flow against another provider. `mock` swaps the provider for a dummy one
+served by this app (web/sso_mock.py). `dev` short-circuits it all to DEV_USER
+so the app runs locally with no provider. Every path ends in the same place: a
+`user` dict in the signed session.
 
 Signing in and being allowed to see anything are two separate things.
 Anyone with a Google account can complete the flow; they land in
@@ -13,7 +15,7 @@ than whenever the visitor's session happens to expire.
 """
 
 import logging
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 from fastapi import HTTPException, Request, status
 from fastapi.responses import RedirectResponse
@@ -25,6 +27,9 @@ from web.config import settings
 logger = logging.getLogger(__name__)
 
 SESSION_KEY = "user"
+
+# Accounts made by the dummy provider. No real provider may use the prefix.
+MOCK_PREFIX = "mock|"
 
 _oauth = None  # pylint: disable=invalid-name
 
@@ -132,10 +137,11 @@ def actor(user: dict[str, Any]) -> str:
     return f"web:{user.get('sub', 'unknown')}"
 
 
-# ── the two sign-in paths ────────────────────────────────────────────────
+# ── signing in ───────────────────────────────────────────────────────────
 
 
 def sign_in_dev(request: Request) -> RedirectResponse:
+    request.session.clear()
     request.session[SESSION_KEY] = {
         "sub": settings.dev_user,
         "name": settings.dev_user_name,
@@ -150,31 +156,15 @@ async def begin_oidc(request: Request, redirect_uri: str):
     return await oauth().create_client("idp").authorize_redirect(request, redirect_uri)
 
 
-async def complete_oidc(request: Request) -> dict[str, Any]:
-    """Finish the flow, record the account, and report where to go next."""
-    client = oauth().create_client("idp")
-    token = await client.authorize_access_token(request)
-    claims = token.get("userinfo") or await client.userinfo(token=token)
-
-    subject = claims.get("sub")
-    if not subject:
-        raise RuntimeError("identity provider returned no subject claim")
-    email = claims.get("email", "")
-
-    # Google is the only provider we ask for `email`, and an unverified one
-    # must not be able to claim the owner's address.
-    verified = claims.get("email_verified", True)
-    is_owner = bool(
-        verified and settings.admin_email and email.lower() == settings.admin_email
-    )
-
+def sign_in_account(
+    request: Request, *, subject: str, email: str, name: str, is_owner: bool
+) -> dict[str, Any]:
+    """Record the account, start a fresh session, and report where it stands."""
     row = db.upsert_web_user(
-        subject=subject,
-        email=email,
-        name=claims.get("name") or email,
-        bootstrap_admin=is_owner,
+        subject=subject, email=email, name=name or email, bootstrap_admin=is_owner,
     )
-
+    # Nothing from before sign-in carries over, half-finished flows included.
+    request.session.clear()
     request.session[SESSION_KEY] = {
         "sub": subject,
         "name": row["name"] or email,
@@ -189,5 +179,62 @@ async def complete_oidc(request: Request) -> dict[str, Any]:
     return {"approved": approved, "role": row["role"]}
 
 
+def email_is_verified(claims: Mapping[str, Any]) -> bool:
+    """Whether the provider vouches for the address.
+
+    Google always sends the claim, so its absence there is a quirk of the
+    response. Elsewhere it can mean nobody checked — Entra ID never sends it —
+    and an unchecked address must not be able to claim ADMIN_EMAIL.
+    """
+    if "email_verified" not in claims:
+        return settings.issuer_is_google
+    return claims["email_verified"] is True or claims["email_verified"] == "true"
+
+
+async def _with_email(client, token, claims: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Fill in what the ID token left out: the address, or whether it is verified.
+
+    Okta may issue a "thin" ID token beside an access token, and expects the
+    rest to be read from userinfo. A response about anybody else is ignored.
+    """
+    vouched = "email_verified" in claims or settings.issuer_is_google
+    if claims.get("email") and vouched:
+        return claims
+    try:
+        extra = await client.userinfo(token=token)
+    except Exception as exc:
+        logger.warning("could not read userinfo (%s)", type(exc).__name__)
+        return claims
+    return {**claims, **extra} if extra.get("sub") == claims.get("sub") else claims
+
+
+async def complete_oidc(request: Request) -> dict[str, Any]:
+    """Finish the flow, record the account, and report where to go next."""
+    client = oauth().create_client("idp")
+    token = await client.authorize_access_token(request)
+    claims = token.get("userinfo")
+    if claims:
+        claims = await _with_email(client, token, claims)
+    else:
+        claims = await client.userinfo(token=token)
+
+    subject = claims.get("sub")
+    if not subject:
+        raise RuntimeError("identity provider returned no subject claim")
+    if subject.startswith(MOCK_PREFIX):
+        # Those rows belong to the dummy provider, and one is an administrator.
+        raise RuntimeError("identity provider returned a reserved subject")
+    email = claims.get("email") or ""
+    is_owner = bool(
+        settings.admin_email
+        and email.lower() == settings.admin_email
+        and email_is_verified(claims)
+    )
+    return sign_in_account(
+        request, subject=subject, email=email, name=claims.get("name") or "",
+        is_owner=is_owner,
+    )
+
+
 def sign_out(request: Request) -> None:
-    request.session.pop(SESSION_KEY, None)
+    request.session.clear()
