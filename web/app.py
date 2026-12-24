@@ -20,7 +20,7 @@ import psycopg2
 
 from db import client as db
 from utils import email_digest, redact
-from web import auth, service
+from web import auth, service, sso_mock
 from web.config import (
     ADMIN_NAV, DOCUMENT_FIELDS, DOCUMENTS, LONG_LABELS, NAV, SNOOZE_OPTIONS,
     SOON_DAYS, TIMELINE_FUTURE, TIMELINE_PAST, settings,
@@ -44,6 +44,7 @@ app.add_middleware(
     same_site="lax",
 )
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+app.include_router(sso_mock.router)
 
 
 @app.middleware("http")
@@ -178,7 +179,7 @@ def _page(request: Request, name: str, active: str, *, user: dict, **context):
 
 
 @app.get("/login", response_class=HTMLResponse)
-def login(request: Request, error: Optional[str] = None):
+def login(request: Request, notice: Optional[str] = None, error: Optional[str] = None):
     if auth.current_user(request):
         return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
     # Nothing about the fleet — not even counts — is shown before sign-in.
@@ -186,14 +187,21 @@ def login(request: Request, error: Optional[str] = None):
     # the data is the thing approval is meant to gate.
     return templates.TemplateResponse(
         request, "login.html",
-        {"settings": settings, "error": error, "labels": [d[2] for d in DOCUMENTS]},
+        {"settings": settings, "notice": notice, "error": error,
+         "labels": [d[2] for d in DOCUMENTS]},
     )
 
 
 @app.post("/login")
-async def start_login(request: Request):
-    if not settings.is_oidc:
+async def start_login(request: Request, email: str = Form("")):
+    # Named one by one: "anything else" must never mean the dev sign-in, which
+    # makes an administrator of whoever asks.
+    if settings.auth_mode == "dev":
         return auth.sign_in_dev(request)
+    if settings.mock_sso_active:
+        return sso_mock.begin(request, email)
+    if not settings.is_oidc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
     # OIDC_REDIRECT_URI wins when set: behind a proxy that terminates TLS,
     # request.url_for builds an http:// URL the provider will reject.
     redirect_uri = settings.oidc_redirect_uri or str(request.url_for("callback"))
@@ -202,10 +210,17 @@ async def start_login(request: Request):
 
 @app.get("/auth/callback", name="callback")
 async def callback(request: Request):
-    if not settings.is_oidc:
+    if not (settings.is_oidc or settings.mock_sso_active):
         return RedirectResponse("/login", status_code=status.HTTP_303_SEE_OTHER)
     try:
-        result = await auth.complete_oidc(request)
+        if settings.mock_sso_active:
+            result = sso_mock.complete(request)
+        else:
+            result = await auth.complete_oidc(request)
+    except sso_mock.Cancelled:
+        return _back("/login", notice="Sign-in was cancelled.")
+    except sso_mock.Refused as exc:
+        return _back("/login", error=str(exc))
     except Exception:
         logger.exception("sign-in callback failed")
         return RedirectResponse(
@@ -423,7 +438,11 @@ def pending(request: Request):
     if user["approved"]:
         return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
     return templates.TemplateResponse(
-        request, "pending.html", {"user": user, "admin_email": settings.admin_email}
+        request, "pending.html", {
+            "user": user,
+            # The owner is a real person, and has no say over demo accounts.
+            "admin_email": "" if user.get("mode") == "mock" else settings.admin_email,
+        }
     )
 
 

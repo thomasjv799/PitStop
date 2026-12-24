@@ -13,6 +13,11 @@
   administrator, with no password. Set <code>AUTH_MODE=google</code> before
   leaving this deployed.
 </div>
+{% elif user.mode == 'mock' %}
+<div class="devbanner">
+  <strong>Demo sign-on</strong> — anyone who reaches this URL can sign in as
+  anyone, with no password. See <code>docs/sso.md</code> to connect a real provider.
+</div>
 {% endif %}
 <header class="topbar">
   <div class="topbar-inner">

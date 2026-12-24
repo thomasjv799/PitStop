@@ -70,7 +70,13 @@ class Settings:
         #          treated as an approved admin. Local work only.
         # google — Google sign-in. Anyone with a Google account can sign in;
         #          an admin must approve them before they see any fleet data.
+        # oidc   — the same flow against any other OpenID Connect provider
+        #          (docs/sso.md).
+        # mock   — a dummy provider served by this app, to try single sign-on
+        #          without a real one. It checks no password, so it also needs
+        #          ALLOW_MOCK_SSO=1 and never runs on a serverless host.
         self.auth_mode = env_str("AUTH_MODE", "dev").lower()
+        self.allow_mock_sso = env_bool("ALLOW_MOCK_SSO", False)
         self.dev_user = env_str("DEV_USER", "dev")
         self.dev_user_name = env_str("DEV_USER_NAME", "Local dev")
 
@@ -78,7 +84,10 @@ class Settings:
         self.oidc_client_id = env_str("OIDC_CLIENT_ID")
         self.oidc_client_secret = env_str("OIDC_CLIENT_SECRET")
         self.oidc_scopes = env_str("OIDC_SCOPES", "openid email profile")
-        self.oidc_provider_name = env_str("OIDC_PROVIDER_NAME", "Google")
+        self.oidc_provider_name = env_str(
+            "OIDC_PROVIDER_NAME",
+            "Google" if self.issuer_is_google else "single sign-on",
+        )
 
         # The callback URL registered with the provider. Normally derived
         # from the request, but behind a TLS-terminating reverse proxy that
@@ -115,6 +124,7 @@ class Settings:
         # That holds in dev mode too — it is about how many processes exist,
         # not about which auth mode is configured.
         secret = env_str("SESSION_SECRET")
+        self.session_secret_explicit = bool(secret)
         if not secret:
             generate = (
                 'python -c "import secrets;print(secrets.token_urlsafe(32))"'
@@ -135,9 +145,22 @@ class Settings:
             secret = secrets.token_urlsafe(32)
         self.session_secret = secret
 
-        if self.auth_mode not in ("dev", "google", "oidc"):
+        if self.auth_mode not in ("dev", "google", "oidc", "mock"):
             self.config_errors.append(
-                f"AUTH_MODE={self.auth_mode!r} is not one of: dev, google"
+                f"AUTH_MODE={self.auth_mode!r} is not one of: "
+                "dev, google, oidc, mock"
+            )
+        if self.auth_mode == "mock" and not self.allow_mock_sso:
+            self.config_errors.append(
+                "AUTH_MODE=mock also needs ALLOW_MOCK_SSO=1. The dummy "
+                "provider lets anyone sign in as anyone, so one setting is "
+                "not enough to turn it on"
+            )
+        if self.auth_mode == "mock" and on_serverless():
+            self.config_errors.append(
+                "AUTH_MODE=mock never runs on a serverless host, whatever "
+                "else is set: it checks no password. Use AUTH_MODE=google or "
+                "AUTH_MODE=oidc here"
             )
         if self.is_oidc and not self.oidc_client_id:
             self.config_errors.append(
@@ -149,8 +172,9 @@ class Settings:
             )
         if self.is_oidc and not self.admin_email:
             self.config_errors.append(
-                "ADMIN_EMAIL is required when AUTH_MODE is not 'dev' — without "
-                "it no account can ever be approved, because there is no admin"
+                f"ADMIN_EMAIL is required when AUTH_MODE={self.auth_mode} — "
+                "without it no account can ever be approved, because there is "
+                "no admin"
             )
         if not env_str("DATABASE_URI"):
             self.config_warnings.append(
@@ -163,7 +187,25 @@ class Settings:
     @property
     def is_oidc(self) -> bool:
         """True whenever a real identity provider is in play."""
-        return self.auth_mode != "dev"
+        return self.auth_mode in ("google", "oidc")
+
+    @property
+    def mock_sso_active(self) -> bool:
+        """Whether the dummy provider may answer at all.
+
+        Every condition is checked again here, not just in config_errors, so
+        its routes stay shut even if the configuration page is bypassed.
+        """
+        return (
+            self.auth_mode == "mock"
+            and self.allow_mock_sso
+            and self.session_secret_explicit
+            and not on_serverless()
+        )
+
+    @property
+    def issuer_is_google(self) -> bool:
+        return self.oidc_issuer == GOOGLE_ISSUER
 
     @property
     def issuer_host(self) -> str:
