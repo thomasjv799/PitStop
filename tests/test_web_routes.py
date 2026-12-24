@@ -497,7 +497,7 @@ NEW = {
 def test_add_form_renders_every_document_and_detail_input(signed_in):
     body = signed_in.get("/vehicles/new").text
     assert 'name="registration_number"' in body
-    for field, _, long in [
+    for field, _, _ in [
         ("insurance_valid_until", "", "Insurance"),
         ("pucc_valid_until", "", "Pollution (PUCC)"),
         ("fitness_valid_until", "", "Fitness / RC"),

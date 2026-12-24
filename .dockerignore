@@ -1,8 +1,17 @@
+# .env.* as well as .env: `COPY . .` would otherwise bake .env.vercel, which
+# holds real credentials, into every image layer.
 .env
+.env.*
+!.env.example
 .git
 .github
-__pycache__
-*.pyc
+.serena
+.venv
+venv
+**/__pycache__
+**/*.pyc
+**/.DS_Store
 .pytest_cache
 docs
+infra
 tests

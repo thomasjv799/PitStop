@@ -1,5 +1,4 @@
 import logging
-import os
 from datetime import date, timedelta
 
 from dotenv import load_dotenv

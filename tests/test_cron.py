@@ -1,6 +1,7 @@
-import pytest
 from datetime import date, timedelta
 from unittest.mock import patch
+
+import pytest
 
 
 def test_build_message_days_before():
@@ -79,7 +80,9 @@ def test_sweep_skips_already_sent(mock_snoozed, mock_get, mock_sent, mock_notify
 @patch("cron.reminder_sweep.db.reminder_already_sent", return_value=False)
 @patch("cron.reminder_sweep.db.get_all_vehicles_with_expiry")
 @patch("cron.reminder_sweep.db.is_snoozed", return_value=False)
-def test_sweep_catches_up_missed_trigger(mock_snoozed, mock_get, mock_sent, mock_log, mock_notify, monkeypatch):
+def test_sweep_catches_up_missed_trigger(
+    mock_snoozed, mock_get, mock_sent, mock_log, mock_notify, monkeypatch
+):
     """Trigger was yesterday (day 6 remaining), still within 2-day catch-up window."""
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "12345")
     today = date.today()

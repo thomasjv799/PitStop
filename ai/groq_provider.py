@@ -59,7 +59,9 @@ class GroqProvider(AIProvider):
                 if attempt:
                     raise StructuredOutputError("Invalid structured response after two attempts") from None
                 request_messages = [*request_messages, {
-                    "role": "user", "content": "The response did not validate. Return a complete JSON object matching the schema exactly.",
+                    "role": "user",
+                    "content": "The response did not validate. Return a complete "
+                               "JSON object matching the schema exactly.",
                 }]
         raise AssertionError("Unreachable")
 
