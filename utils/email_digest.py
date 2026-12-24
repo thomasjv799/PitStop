@@ -8,6 +8,9 @@ sweep collects what it sent and this module posts a single digest at the end.
 touches the network.
 """
 
+# pylint: disable=line-too-long
+# Email clients need inline styles, and an attribute cannot be wrapped.
+
 import hashlib
 import logging
 import os
