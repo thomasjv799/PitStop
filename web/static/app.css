@@ -58,7 +58,7 @@
 /* Loud by inversion rather than by red, which means a lapsed document. */
 .devbanner {
   display: flex; align-items: center; justify-content: center; gap: .5rem;
-  padding: .4rem var(--sp-4);
+  padding: max(.4rem, env(safe-area-inset-top)) var(--sp-4) .4rem;
   background: var(--inverse); color: var(--inverse-text);
   font-size: var(--fs-xs); line-height: var(--lh-xs); letter-spacing: var(--tr-xs);
 }
@@ -235,7 +235,8 @@ td > .doc:focus-visible { outline-offset: -3px; }
 .step.fired.soon    { background: var(--soon); }
 .step.fired.ok      { background: var(--ok); }
 .step.fired.snoozed { background: var(--text-faint); }
-.step.next { background: var(--accent); }
+/* Hollow, because filled means sent. */
+.step.next { height: 6px; border: 1.5px solid var(--accent); background: none; }
 .nowtick { flex: none; width: 1px; height: 12px; margin: 0 4px; background: var(--text-faint); }
 
 .fieldlist { padding: var(--sp-2) var(--sp-5) var(--sp-3); font-size: var(--fs-sm); }
@@ -297,6 +298,14 @@ td > .doc:focus-visible { outline-offset: -3px; }
   .queue .list-row { flex-wrap: wrap; gap: var(--sp-3); align-items: flex-start; }
   .queue .list-row > .btn { width: 100%; }
   .queue .list-main { flex-basis: 60%; }
+}
+
+/* A link standing on its own is a target like any button. */
+@media (pointer: coarse) {
+  .crumb a, .vname, .list-title:any-link { display: inline-flex; align-items: center; min-width: 2.75rem; min-height: 2.75rem; }
+  .crumb, .vname { margin-bottom: 0; }
+  .tl-label { min-height: 2.75rem; }
+  .tl-label .vname { display: block; min-height: 0; margin-bottom: .3rem; }
 }
 
 @media (hover: hover) and (pointer: fine) {

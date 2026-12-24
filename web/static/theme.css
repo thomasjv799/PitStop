@@ -316,7 +316,7 @@ input[type="date"].input::-webkit-date-and-time-value { text-align: left; }
 }
 .seg-opt:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
 .seg-block { display: flex; }
-.seg-block > .seg-opt { flex: 1; padding-inline: .4rem; }
+.seg-block > .seg-opt { flex: 1 1 auto; padding-inline: .4rem; }
 @media (pointer: coarse) { .seg-opt { min-height: 2.75rem; min-width: 2.75rem; } }
 
 /* ── cards and list groups ────────────────────────────────────────────── */
@@ -448,6 +448,11 @@ a.plate:active { transform: scale(.97); }
 .toast[data-leaving] { opacity: 0; transform: translateY(.5rem); }
 @starting-style { .toast { opacity: 0; transform: translateY(1rem); } }
 
+/* Clear of the tab bar, which appears at the same width. */
+@media (max-width: 900px) {
+  .toasts { bottom: calc(var(--tabbar) + var(--sp-4) + env(safe-area-inset-bottom)); }
+}
+
 /* <progress class="progress">, or .progress > span with a width. */
 .progress {
   display: block; width: 100%; height: 6px; overflow: hidden;
@@ -469,7 +474,10 @@ a.plate:active { transform: scale(.97); }
  * screen; below 640px a bottom sheet whose position app.js owns, because it
  * has to follow a finger and be caught mid-flight. data-instant skips the
  * animation and is set for anything started from the keyboard. */
+/* Position is spelled out because the browser's own rule is `dialog:modal`,
+   which stops matching the moment it closes, before the exit has played. */
 .dialog {
+  position: fixed; inset: 0; z-index: 50; margin: auto;
   width: min(29rem, calc(100vw - 2rem)); max-width: none;
   max-height: min(46rem, calc(100dvh - 2rem));
   padding: 0; border: 0; border-radius: var(--r-xl); overflow: hidden;
@@ -529,7 +537,6 @@ a.plate:active { transform: scale(.97); }
   .dialog-close { top: 1.1rem; }
   .dialog-body { padding-bottom: calc(var(--sp-5) + env(safe-area-inset-bottom)); }
   .dialog-actions > .btn { flex: 1; }
-  .toasts { bottom: calc(var(--tabbar) + var(--sp-4) + env(safe-area-inset-bottom)); }
   @starting-style { .dialog[open] { opacity: 1; transform: none; } }
 }
 
