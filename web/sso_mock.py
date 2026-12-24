@@ -11,17 +11,16 @@ That is tested on every request; otherwise these routes do not exist.
 
 import hashlib
 import secrets
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 from web import auth, service
 from web.config import settings
+from web.pages import templates
 
 FLOW_KEY = "mock_sso"               # what the app remembers while you are away
 IDENTITY_KEY = "mock_sso_identity"  # what the provider knows about you
@@ -40,7 +39,6 @@ PERSONAS: dict[str, dict[str, str]] = {
 
 _TRY_AGAIN = "That sign-in was not valid or has expired. Please try again."
 
-templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 
 class Cancelled(Exception):

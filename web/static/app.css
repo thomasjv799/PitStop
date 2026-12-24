@@ -287,6 +287,12 @@ td > .doc:focus-visible { outline-offset: -3px; }
 .authnote { margin: var(--sp-5) 0 0; font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-muted); }
 .waitactions { display: flex; gap: var(--sp-2); justify-content: center; }
 
+/* ── costs ────────────────────────────────────────────────────────────── */
+
+/* ── calendar ─────────────────────────────────────────────────────────── */
+
+/* ── command palette ──────────────────────────────────────────────────── */
+
 /* ── narrow ───────────────────────────────────────────────────────────── */
 
 @media (max-width: 1100px) {

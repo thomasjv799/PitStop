@@ -9,12 +9,10 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
-from urllib.parse import quote, urlencode
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
 import psycopg2
@@ -23,9 +21,11 @@ from db import client as db
 from utils import email_digest, redact
 from web import auth, service, sso_mock
 from web.config import (
-    ADMIN_NAV, DOCUMENT_FIELDS, DOCUMENTS, LONG_LABELS, NAV, SNOOZE_OPTIONS,
-    SOON_DAYS, TIMELINE_FUTURE, TIMELINE_PAST, settings,
+    DOCUMENTS, LONG_LABELS, TIMELINE_FUTURE, TIMELINE_PAST, settings,
 )
+from web.pages import back as go_back
+from web.pages import check_field, load_fleet, page, templates
+from web.pages import today as _today
 
 try:                                    # psycopg2 is present in every runtime
     from psycopg2 import errors as pgerrors
@@ -112,22 +112,6 @@ async def _refuse_when_misconfigured(request: Request, call_next):
         )
 
 
-templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
-templates.env.globals.update(
-    provider_name=settings.oidc_provider_name,
-    documents=DOCUMENTS,
-    snooze_options=SNOOZE_OPTIONS,
-    soon_days=SOON_DAYS,
-    detail_inputs=service.DETAIL_INPUTS,
-    vehicle_classes=service.VEHICLE_CLASSES,
-    fuel_types=service.FUEL_TYPES,
-)
-
-
-def _today() -> date:
-    return date.today()
-
-
 def _greeting(name: str) -> str:
     """`Good morning, Thomas`. Server local time — this is a single-timezone
     homelab app, so the server clock is the user's clock."""
@@ -135,16 +119,6 @@ def _greeting(name: str) -> str:
     part = "morning" if hour < 12 else "afternoon" if hour < 17 else "evening"
     first = (name or "").strip().split(" ")[0]
     return f"Good {part}, {first}" if first else f"Good {part}"
-
-
-def _load_fleet(today: date, include_archived: bool = False) -> list[dict]:
-    return service.build_fleet(
-        db.get_all_vehicles_with_expiry(include_archived=include_archived),
-        today,
-        db.get_active_snoozes(),
-        db.get_reminder_counts(),
-        SOON_DAYS,
-    )
 
 
 def _sweep_line() -> str:
@@ -170,34 +144,6 @@ def _sweep_health() -> dict:
     except Exception as exc:
         logger.warning("could not read sweep history (%s)", type(exc).__name__)
         return service.sweep_health(None, now)
-
-
-def _nav_for(user: dict) -> tuple[tuple[str, str, str], ...]:
-    return NAV + ADMIN_NAV if user.get("role") == "admin" else NAV
-
-
-def _pending_badge(user: dict) -> int:
-    """How many accounts are waiting — shown on the admin's Users tab."""
-    if user.get("role") != "admin" or user.get("mode") == "dev":
-        return 0
-    try:
-        return db.count_pending_web_users()
-    except Exception:
-        logger.warning("could not count pending users", exc_info=True)
-        return 0
-
-
-def _page(request: Request, name: str, active: str, *, user: dict, **context):
-    return templates.TemplateResponse(request, name, {
-        "active": active,
-        "user": user,
-        "nav": _nav_for(user),
-        "pending_badge": _pending_badge(user),
-        "today_text": service.format_long_date(_today()),
-        # Every dialog posts this, so an action lands back where it started.
-        "back": service.safe_back(f"{quote(request.url.path)}?{request.url.query}"),
-        **context,
-    })
 
 
 # ── sign-in ──────────────────────────────────────────────────────────────
@@ -243,9 +189,9 @@ async def callback(request: Request):
         else:
             result = await auth.complete_oidc(request)
     except sso_mock.Cancelled:
-        return _back("/login", notice="Sign-in was cancelled.")
+        return go_back("/login", notice="Sign-in was cancelled.")
     except sso_mock.Refused as exc:
-        return _back("/login", error=str(exc))
+        return go_back("/login", error=str(exc))
     except Exception:
         logger.exception("sign-in callback failed")
         return RedirectResponse(
@@ -274,8 +220,8 @@ def dashboard(
 ):
     """Counts, then the queue of documents that actually need doing."""
     today = _today()
-    fleet = _load_fleet(today)
-    return _page(
+    fleet = load_fleet(today)
+    return page(
         request, "dashboard.html", "dashboard",
         user=user,
         greeting=_greeting(user.get("name") or user.get("sub", "")),
@@ -300,13 +246,13 @@ def fleet(
 
     if scope == "archived":
         rows = service.build_fleet(db.get_archived_vehicles(), today, db.get_active_snoozes())
-        stats = service.summarise(_load_fleet(today))
+        stats = service.summarise(load_fleet(today))
     else:
-        live = _load_fleet(today)
+        live = load_fleet(today)
         rows = service.filter_rows(live, scope)
         stats = service.summarise(live)
 
-    return _page(
+    return page(
         request, "fleet.html", "fleet",
         user=user, rows=rows, stats=stats, scope=scope,
         sweep=_sweep_line(), notice=notice, error=error,
@@ -316,9 +262,9 @@ def fleet(
 @app.get("/timeline", response_class=HTMLResponse)
 def timeline(request: Request, user: dict = Depends(auth.require_approved)):
     today = _today()
-    fleet = _load_fleet(today)
+    fleet = load_fleet(today)
     rows = service.timeline_rows(fleet)
-    return _page(
+    return page(
         request, "timeline.html", "timeline",
         user=user, rows=rows, stats=service.summarise(fleet),
         clear=len(fleet) - len(rows),
@@ -339,7 +285,7 @@ def timeline(request: Request, user: dict = Depends(auth.require_approved)):
 
 def _vehicle_form(request: Request, user: dict, *, form: dict, errors: dict,
                   vehicle: Optional[dict] = None, **extra):
-    return _page(
+    return page(
         request, "vehicle_form.html", "fleet", user=user,
         form=form, errors=errors, vehicle=vehicle,
         mode="edit" if vehicle else "new", **extra,
@@ -383,7 +329,7 @@ async def create_vehicle(request: Request, user: dict = Depends(auth.require_app
         )
 
     logger.info("%s added vehicle %s", auth.actor(user), redact.reg(registration))
-    return _back(f"/vehicles/{registration}", notice=f"{registration} added.")
+    return go_back(f"/vehicles/{registration}", notice=f"{registration} added.")
 
 
 @app.get("/vehicles/{registration}/edit", response_class=HTMLResponse)
@@ -428,7 +374,7 @@ async def save_vehicle(
         )
 
     logger.info("%s edited vehicle %s", auth.actor(user), redact.reg(registration))
-    return _back(f"/vehicles/{new_registration}", notice="Changes saved.")
+    return go_back(f"/vehicles/{new_registration}", notice="Changes saved.")
 
 
 @app.get("/vehicles/{registration}", response_class=HTMLResponse)
@@ -445,7 +391,7 @@ def vehicle_detail(
     detail = service.build_detail(
         vehicle, _today(), db.get_active_snoozes(), db.get_reminder_offsets(vehicle["id"])
     )
-    return _page(
+    return page(
         request, "vehicle.html", "fleet",
         user=user, v=detail, notice=notice, error=error,
     )
@@ -454,7 +400,7 @@ def vehicle_detail(
 @app.get("/costs", response_class=HTMLResponse)
 def costs(request: Request, user: dict = Depends(auth.require_approved)):
     """Placeholder. Reads nothing — see CLAUDE.md for where this is going."""
-    return _page(request, "costs.html", "costs", user=user)
+    return page(request, "costs.html", "costs", user=user)
 
 
 @app.get("/pending", response_class=HTMLResponse)
@@ -490,11 +436,11 @@ def admin_users(
         recipient_error = "Could not read the recipient list."
 
     if user.get("mode") == "dev":
-        return _page(request, "users.html", "users", user=user, users=[], dev=True,
+        return page(request, "users.html", "users", user=user, users=[], dev=True,
                      recipients=recipients, recipient_error=recipient_error,
                      fallback_to=email_digest.env_recipients(),
                      notice=notice, error=error)
-    return _page(
+    return page(
         request, "users.html", "users", user=user,
         users=service.build_users(db.list_web_users()), dev=False,
         recipients=recipients, recipient_error=recipient_error,
@@ -512,13 +458,13 @@ def approve_user(
     want = approved not in ("0", "false", "")
     # Revoking your own approval would lock you out of the page that undoes it.
     if not want and subject == user["sub"]:
-        return _back("/admin/users", error="You cannot revoke your own access.")
+        return go_back("/admin/users", error="You cannot revoke your own access.")
     if not want and db.count_web_admins(exclude_subject=subject) == 0:
-        return _back("/admin/users", error="That is the last admin — approve someone else first.")
+        return go_back("/admin/users", error="That is the last admin — approve someone else first.")
     if not db.set_web_user_approved(subject, want, auth.actor(user)):
-        return _back("/admin/users", error="No such account.")
+        return go_back("/admin/users", error="No such account.")
     logger.info("%s %s %s", auth.actor(user), "approved" if want else "revoked", subject)
-    return _back("/admin/users", notice="Access granted." if want else "Access revoked.")
+    return go_back("/admin/users", notice="Access granted." if want else "Access revoked.")
 
 
 @app.post("/admin/users/{subject}/role")
@@ -530,24 +476,24 @@ def set_role(
     if role not in ("admin", "member"):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown role {role!r}")
     if role == "member" and db.count_web_admins(exclude_subject=subject) == 0:
-        return _back("/admin/users", error="That is the last admin — promote someone else first.")
+        return go_back("/admin/users", error="That is the last admin — promote someone else first.")
     if not db.set_web_user_role(subject, role):
-        return _back("/admin/users", error="No such account.")
+        return go_back("/admin/users", error="No such account.")
     logger.info("%s set %s to %s", auth.actor(user), subject, role)
-    return _back("/admin/users", notice=f"Role set to {role}.")
+    return go_back("/admin/users", notice=f"Role set to {role}.")
 
 
 @app.post("/admin/users/{subject}/delete")
 def delete_user(subject: str, user: dict = Depends(auth.require_admin)):
     """Remove the account row. They can sign in again, but land unapproved."""
     if subject == user["sub"]:
-        return _back("/admin/users", error="You cannot remove your own account.")
+        return go_back("/admin/users", error="You cannot remove your own account.")
     if db.count_web_admins(exclude_subject=subject) == 0:
-        return _back("/admin/users", error="That is the last admin.")
+        return go_back("/admin/users", error="That is the last admin.")
     if not db.delete_web_user(subject):
-        return _back("/admin/users", error="No such account.")
+        return go_back("/admin/users", error="No such account.")
     logger.warning("%s removed account %s", auth.actor(user), subject)
-    return _back("/admin/users", notice="Account removed.")
+    return go_back("/admin/users", notice="Account removed.")
 
 
 # ── admin: who receives the reminder digest ──────────────────────────────
@@ -562,7 +508,7 @@ def add_recipient(
     """Add a mailbox to the reminder digest."""
     checked = service.validate_recipient({"email": email, "name": name})
     if not checked["ok"]:
-        return _back("/admin/users", error=next(iter(checked["errors"].values())))
+        return go_back("/admin/users", error=next(iter(checked["errors"].values())))
 
     values = checked["values"]
     try:
@@ -571,17 +517,17 @@ def add_recipient(
         )
     except Exception:
         logger.exception("Could not add recipient %s", redact.email(values["email"]))
-        return _back("/admin/users", error="Could not add that address.")
+        return go_back("/admin/users", error="Could not add that address.")
 
     if row is None:
-        return _back("/admin/users", error="Could not add that address.")
+        return go_back("/admin/users", error="Could not add that address.")
     if row.get("inserted") is False:
         # Already present — the insert reactivated it rather than failing.
-        return _back("/admin/users",
+        return go_back("/admin/users",
                      notice=f"{values['email']} was already on the list; emails are on.")
     logger.info("%s added digest recipient %s", auth.actor(user),
                 redact.email(values["email"]))
-    return _back("/admin/users", notice=f"{values['email']} will receive the reminder digest.")
+    return go_back("/admin/users", notice=f"{values['email']} will receive the reminder digest.")
 
 
 @app.post("/admin/recipients/{recipient_id}/active")
@@ -592,19 +538,19 @@ def set_recipient_active(
 ):
     want = active not in ("0", "false", "")
     if not db.set_notification_recipient_active(recipient_id, want):
-        return _back("/admin/users", error="No such recipient.")
+        return go_back("/admin/users", error="No such recipient.")
     logger.info("%s %s recipient %s", auth.actor(user),
                 "resumed" if want else "paused", recipient_id)
-    return _back("/admin/users",
+    return go_back("/admin/users",
                  notice="Emails resumed." if want else "Emails paused for that address.")
 
 
 @app.post("/admin/recipients/{recipient_id}/delete")
 def remove_recipient(recipient_id: int, user: dict = Depends(auth.require_admin)):
     if not db.delete_notification_recipient(recipient_id):
-        return _back("/admin/users", error="No such recipient.")
+        return go_back("/admin/users", error="No such recipient.")
     logger.info("%s removed digest recipient %s", auth.actor(user), recipient_id)
-    return _back("/admin/users", notice="Removed from the reminder digest.")
+    return go_back("/admin/users", notice="Removed from the reminder digest.")
 
 
 @app.get("/healthz")
@@ -623,19 +569,6 @@ def healthz():
 # ── actions ──────────────────────────────────────────────────────────────
 
 
-def _back(to: str, *, notice: str = "", error: str = "") -> RedirectResponse:
-    to = service.safe_back(to)
-    params = {k: v for k, v in (("notice", notice), ("error", error)) if v}
-    sep = "&" if "?" in to else "?"
-    url = f"{to}{sep}{urlencode(params)}" if params else to
-    return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
-
-
-def _check_field(field: str) -> None:
-    if field not in DOCUMENT_FIELDS:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown document {field!r}")
-
-
 @app.post("/vehicles/{registration}/renew")
 def renew(
     registration: str,
@@ -650,18 +583,18 @@ def renew(
     reminder_log is keyed on the expiry date, so rows against the old date
     stop matching and the sweep begins again at −7d.
     """
-    _check_field(field)
+    check_field(field)
     try:
         parsed = date.fromisoformat(new_date)
     except ValueError:
-        return _back(back, error=f"{new_date!r} is not a valid date.")
+        return go_back(back, error=f"{new_date!r} is not a valid date.")
 
     if not db.update_vehicle_field(registration, field, parsed.isoformat()):
-        return _back(back, error=f"No vehicle {registration}.")
+        return go_back(back, error=f"No vehicle {registration}.")
 
     logger.info("%s renewed %s.%s to %s", auth.actor(user), redact.reg(registration),
                 field, parsed)
-    return _back(back, notice=(
+    return go_back(back, notice=(
         f"{LONG_LABELS[field]} for {registration} now expires "
         f"{service.format_long_date(parsed)}."
     ))
@@ -677,22 +610,22 @@ def snooze(
     user: dict = Depends(auth.require_approved),
 ):
     """Suppress reminders for one document — for N days, or indefinitely."""
-    _check_field(field)
+    check_field(field)
     if duration == "forever":
         until, window = None, "indefinitely"
     else:
         try:
             days = int(duration)
         except ValueError:
-            return _back(back, error=f"{duration!r} is not a number of days.")
+            return go_back(back, error=f"{duration!r} is not a number of days.")
         if days < 1:
-            return _back(back, error="Snooze at least one day.")
+            return go_back(back, error="Snooze at least one day.")
         until = date.today() + timedelta(days=days)
         window = f"until {service.format_long_date(until)}"
 
     db.snooze_reminder(vehicle_id, field, until, reason.strip(), auth.actor(user))
     logger.info("%s snoozed %s.%s %s", auth.actor(user), vehicle_id, field, window)
-    return _back(back, notice=f"{LONG_LABELS[field]} snoozed {window}.")
+    return go_back(back, notice=f"{LONG_LABELS[field]} snoozed {window}.")
 
 
 @app.post("/vehicles/{vehicle_id}/unsnooze")
@@ -702,11 +635,11 @@ def unsnooze(
     back: str = Form("/"),
     user: dict = Depends(auth.require_approved),
 ):
-    _check_field(field)
+    check_field(field)
     if not db.unsnooze_reminder(vehicle_id, field):
-        return _back(back, error="That document was not snoozed.")
+        return go_back(back, error="That document was not snoozed.")
     logger.info("%s unsnoozed %s.%s", auth.actor(user), vehicle_id, field)
-    return _back(back, notice=f"{LONG_LABELS[field]} is back in the reminder cycle.")
+    return go_back(back, notice=f"{LONG_LABELS[field]} is back in the reminder cycle.")
 
 
 @app.post("/vehicles/{registration}/archive")
@@ -718,12 +651,12 @@ def archive(
     """Archive or restore. Reversible: the row and its history stay put."""
     want = archived not in ("0", "false", "")
     if not db.set_vehicle_archived(registration, want):
-        return _back("/fleet", error=f"No vehicle {registration}.")
+        return go_back("/fleet", error=f"No vehicle {registration}.")
     logger.info("%s %s %s", auth.actor(user), "archived" if want else "restored",
                 redact.reg(registration))
     if want:
-        return _back("/fleet", notice=f"{registration} archived — it will not be reminded about.")
-    return _back(f"/vehicles/{registration}", notice=f"{registration} restored.")
+        return go_back("/fleet", notice=f"{registration} archived — it will not be reminded about.")
+    return go_back(f"/vehicles/{registration}", notice=f"{registration} restored.")
 
 
 @app.post("/vehicles/{registration}/delete")
@@ -738,11 +671,11 @@ def delete(
     with no undo, and a misplaced click should not be enough to trigger it.
     """
     if confirm.strip().upper() != registration.upper():
-        return _back(
+        return go_back(
             f"/vehicles/{registration}",
             error="Type the registration exactly to confirm deletion.",
         )
     if not db.delete_vehicle(registration):
-        return _back("/fleet", error=f"No vehicle {registration}.")
+        return go_back("/fleet", error=f"No vehicle {registration}.")
     logger.warning("%s permanently deleted %s", auth.actor(user), redact.reg(registration))
-    return _back("/fleet", notice=f"{registration} and its reminder history were deleted.")
+    return go_back("/fleet", notice=f"{registration} and its reminder history were deleted.")
