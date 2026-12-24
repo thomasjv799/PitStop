@@ -31,11 +31,12 @@ ALTER TABLE public.web_users         ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.chat_messages     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.chat_summary      ENABLE ROW LEVEL SECURITY;
 
--- DropHunter shares this database.
-ALTER TABLE public.games                   ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.price_history           ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.notifications_log       ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.watches                 ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.watch_price_history     ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.watch_notifications_log ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.allowed_users           ENABLE ROW LEVEL SECURITY;
+-- DropHunter shares this database. IF EXISTS because a self-hosted copy has
+-- none of these tables.
+ALTER TABLE IF EXISTS public.games                   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.price_history           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.notifications_log       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.watches                 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.watch_price_history     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.watch_notifications_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.allowed_users           ENABLE ROW LEVEL SECURITY;
