@@ -38,4 +38,5 @@ destroy: check
 	@printf 'This removes the $(TARGET) deployment. Type $(TARGET) to continue: '; \
 	read -r answer; \
 	if [ "$$answer" != '$(TARGET)' ]; then echo 'Not confirmed, nothing was removed.' >&2; exit 1; fi
-	@bash '$(HERE)$(TARGET)/run.sh' destroy
+	@# CONFIRM tells a target that also asks when run directly not to ask twice.
+	@CONFIRM='$(TARGET)' bash '$(HERE)$(TARGET)/run.sh' destroy

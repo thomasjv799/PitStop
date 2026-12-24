@@ -305,9 +305,35 @@ goal_deploy() {
         ! on "$ENABLE_WEB" || web_health || true
         fail "something did not start. See: ./run.sh compose logs"
     fi
+    check_workers
     say ""
     goal_output
     ! on "$ENABLE_WEB" || web_health
+}
+
+# The bots and the sweep have no health check, and compose calls them started
+# the moment they run, even when they are about to exit and start over.
+check_workers() {
+    local service before after workers=""
+    ! on "$ENABLE_BOTS" || workers="bots"
+    ! on "$ENABLE_SWEEP" || workers="$workers sweep"
+    [ -n "$workers" ] || return 0
+    before=$(for service in $workers; do restarts "$service"; done)
+    say "Watching for restarts: $workers"
+    sleep 15
+    after=$(for service in $workers; do restarts "$service"; done)
+    [ "$before" = "$after" ] || {
+        for service in $workers; do compose logs --no-log-prefix --tail 5 "$service" >&2; done
+        fail "a process keeps exiting. The last lines of its log are above"
+    }
+}
+
+# Its start time changes with every restart, unlike its state, which is
+# "running" for a moment each time round.
+restarts() {
+    local id
+    id=$(compose ps -aq "$1")
+    docker inspect --format '{{.RestartCount}} {{.State.StartedAt}}' "$id"
 }
 
 # The app's own words. It names settings that are wrong, never their values.

@@ -74,7 +74,7 @@ instead.
 
 **Roll back.** Check out the previous commit and `deploy`, or put the previous
 `IMAGE` back. The image is built or pulled before anything is stopped. If the
-new version does not become healthy, `deploy` fails and says why, but the old
+new version does not become healthy, or the bots keep exiting, `deploy` fails and says why, but the old
 one is already gone, so roll back then. Migrations are not undone; they are
 written so that older code keeps working.
 

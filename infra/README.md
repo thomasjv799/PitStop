@@ -72,21 +72,26 @@ Until step 7, going back is moving the DNS record back.
 **Actions, Deploy, Run workflow.** Pick a target and an action. The default,
 `validate`, changes nothing and needs nothing. `plan` and `deploy` read from the
 GitHub environment named after the target. Create it under Settings,
-Environments, add yourself as a required reviewer, and limit it to `main`.
+Environments, add yourself as a required reviewer, and limit it to `main` and to
+tags named `v*`.
 
 | Target | Secrets | Variables |
 | --- | --- | --- |
 | selfhosted | `SSH_HOST`, `SSH_USER`, `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS` | optional `SSH_PORT`, `DEPLOY_PATH` |
-| aws | the application secrets above, `ADMIN_EMAIL` | `AWS_ROLE_ARN`, `AWS_REGION`, `TF_STATE_BUCKET`, any setting above in upper case |
-| cloudflare | the application secrets above, `ADMIN_EMAIL`, `CLOUDFLARE_API_TOKEN` | `CLOUDFLARE_ACCOUNT_ID`, `TF_STATE_BUCKET`, any setting above in upper case |
+| aws | `TF_BACKEND_HCL`, `ADMIN_EMAIL`; the application secrets stay in AWS | `AWS_ROLE_ARN`, `AWS_REGION`, any setting above in upper case |
+| cloudflare | `TF_BACKEND_HCL`, `ADMIN_EMAIL`, `CLOUDFLARE_API_TOKEN`, the application secrets above | `CLOUDFLARE_ACCOUNT_ID`, any setting above in upper case |
 
 `deploy` builds the image from the chosen commit and pushes it to
 `ghcr.io/<owner>/<repo>:<commit>`. A new GHCR package is private, so either make
-it public or give the target a way to pull it. To roll back, run the workflow
-again from an older tag or branch.
+it public or give the target a way to pull it. AWS can only use a public one.
 
-The cloud targets need `TF_STATE_BUCKET` because the runner is deleted after
-each run, and Terraform state left on it would go too.
+To roll back, tag the commit that worked (`git tag v1.2 <commit>`, then push the
+tag) and run the workflow from that tag. An image that is already published is
+used again, not rebuilt.
+
+`TF_BACKEND_HCL` is the text of a Terraform backend file, saying where the state
+is kept. The runner is deleted after each run and state left on it would go too,
+so a cloud target refuses to run without it.
 
 This repository is public and so are its job logs. Secrets are masked in them;
 addresses and domains given as variables are not.
