@@ -62,7 +62,8 @@
 <nav class="tabbar" aria-label="Tabs">
   {% for key, href, label in nav %}
   <a href="{{ href }}"{% if active == key %} aria-current="page"{% endif %}><span class="tabicon">{{ icon(key, 23)
-    }}{% if key == 'users' and pending_badge %}<span class="navcount">{{ pending_badge }}</span>{% endif %}</span>{{ label }}</a>
+    }}{% if key == 'users' and pending_badge %}<span class="navcount" aria-hidden="true">{{ pending_badge }}</span>{% endif %}</span>{{ label
+    }}{% if key == 'users' and pending_badge %}<span class="sr-only">, {{ pending_badge }} waiting for approval</span>{% endif %}</a>
   {% endfor %}
 </nav>
 

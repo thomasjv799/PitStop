@@ -157,7 +157,8 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-h1, h2, h3 { margin: 0; font-weight: 650; text-wrap: balance; }
+/* A nickname can be one long word, and a phone widens the whole page to fit it. */
+h1, h2, h3 { margin: 0; font-weight: 650; text-wrap: balance; overflow-wrap: anywhere; }
 h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); letter-spacing: var(--tr-2xl); }
 h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); letter-spacing: var(--tr-lg); }
 h3 { font-size: var(--fs-md); line-height: var(--lh-md); letter-spacing: var(--tr-md); }
@@ -347,8 +348,8 @@ input[type="date"].input::-webkit-date-and-time-value { text-align: left; }
   border-top: 1px solid var(--line);
 }
 .list-main { flex: 1; min-width: 0; }
-.list-title { font-weight: 600; color: var(--text); text-decoration: none; }
-.list-sub { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-muted); }
+.list-title { font-weight: 600; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.list-sub { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-muted); overflow-wrap: anywhere; }
 a.list-row, button.list-row { cursor: pointer; }
 a.list-row:active, button.list-row:active { background: var(--surface-press); }
 a.list-row:focus-visible, button.list-row:focus-visible { outline-offset: -3px; border-radius: var(--r-md); }

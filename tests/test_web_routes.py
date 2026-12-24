@@ -472,6 +472,8 @@ def test_admin_sees_the_user_list_with_pending_first(as_admin):
     assert "new@example.com" in body
     assert "Awaiting approval" in body
     assert 'class="navcount">1<' in body    # the nav badge
+    # A bare "1" says nothing out loud, in the sidebar or in the phone's tabs.
+    assert body.count("waiting for approval</span>") == 2
 
 
 def test_approving_an_account(as_admin):

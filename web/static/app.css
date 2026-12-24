@@ -124,6 +124,7 @@
 .pagehead .sub {
   display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .55rem;
   margin-top: .4rem; color: var(--text-muted); font-size: var(--fs-md);
+  overflow-wrap: anywhere;
 }
 /* A plate is a solid object and needs more room under the heading than text. */
 .pagehead .sub:has(.plate) { margin-top: var(--sp-3); }

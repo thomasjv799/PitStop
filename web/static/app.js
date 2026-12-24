@@ -106,7 +106,12 @@
       });
     }
 
+    // Read again whenever it is about to matter: the panel grows and shrinks
+    // with the screen, and a stale height would let go of it half way down.
+    function measure() { height = dialog.offsetHeight || 1; }
+
     function dismiss() {
+      measure();
       if (calm.matches) { finish(); return; }
       // Aim past the edge, so it leaves at speed and does not ease to a crawl.
       spring(height * 1.25, 1, 0.32, finish);
@@ -120,6 +125,7 @@
         if (e.target.closest("button, a, input, select, textarea")) return;
         stop();                                       // catch it where it is
         velocity = 0;
+        measure();
         handle.setPointerCapture(e.pointerId);
         drag = {
           id: e.pointerId,
@@ -158,13 +164,13 @@
 
     return {
       enter: function () {
-        height = dialog.offsetHeight || 1;
+        measure();
         velocity = 0;
         place(height);
         spring(0, 1, 0.36);
       },
       leave: dismiss,
-      measure: function () { height = dialog.offsetHeight || 1; },
+      measure: measure,
       reset: function () {
         stop(); drag = null; velocity = 0; y = 0;
         dialog.style.transform = "";
