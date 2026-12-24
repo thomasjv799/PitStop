@@ -166,6 +166,7 @@ Then:
 python -m web                  # web app on :8000
 python main.py                 # Discord (+ Telegram if enabled)
 python -m cron.reminder_sweep  # run the sweep by hand
+python -m cron.reminder_sweep --dry-run  # list what it would send, send nothing
 pytest
 ```
 

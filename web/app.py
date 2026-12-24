@@ -5,7 +5,7 @@ call — so the web tier adds no second way to change a vehicle.
 """
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlencode
@@ -149,6 +149,16 @@ def _sweep_line() -> str:
     return f"Last sweep {stamp} · {count} reminder{'s' if count != 1 else ''} sent"
 
 
+def _sweep_health() -> dict:
+    """Never a reason for the dashboard to fail: not knowing shows nothing."""
+    try:
+        run = db.get_last_sweep_run()
+    except Exception as exc:
+        logger.warning("could not read sweep history (%s)", type(exc).__name__)
+        run = None
+    return service.sweep_health(run, datetime.now(timezone.utc))
+
+
 def _nav_for(user: dict) -> tuple[tuple[str, str, str], ...]:
     return NAV + ADMIN_NAV if user.get("role") == "admin" else NAV
 
@@ -257,6 +267,7 @@ def dashboard(
         stats=service.summarise(fleet),
         queue=service.queue_items(fleet),
         sweep=_sweep_line(),
+        sweep_health=_sweep_health(),
         notice=notice, error=error,
     )
 

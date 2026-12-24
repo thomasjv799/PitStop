@@ -1,6 +1,6 @@
 """Routes, the approval gate and the write actions, with the DB mocked."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
@@ -868,3 +868,38 @@ def test_a_real_bug_is_not_disguised_as_a_database_problem(signed_in):
                side_effect=ValueError("a genuine bug")):
         with pytest.raises(ValueError, match="a genuine bug"):
             signed_in.get("/")
+
+
+# ── reminders that have stopped ──────────────────────────────────────────
+
+
+def _dashboard_with_run(client, run):
+    how = {"side_effect": run} if isinstance(run, Exception) else {"return_value": run}
+    with patch("web.app.db.get_last_sweep_run", **how):
+        r = client.get("/")
+    assert r.status_code == 200
+    return r.text
+
+
+def _run(days, status="ok", error=None):
+    return {"started_at": datetime.now(timezone.utc) - timedelta(days=days),
+            "status": status, "error_text": error}
+
+
+def test_the_dashboard_says_when_reminders_have_stopped(signed_in):
+    body = _dashboard_with_run(signed_in, _run(5))
+    assert "Reminders have stopped." in body and "5 days ago" in body
+    assert "60 days" in body and "Actions page" in body
+
+
+def test_the_dashboard_says_when_the_last_sweep_failed(signed_in):
+    body = _dashboard_with_run(signed_in, _run(0, "error", "ConnectionError"))
+    assert "The last reminder sweep failed." in body and "ConnectionError" in body
+
+
+@pytest.mark.parametrize("run", [
+    None, {"status": "unknown"}, RuntimeError("history unavailable"), _run(1),
+])
+def test_the_dashboard_stays_quiet_otherwise(signed_in, run):
+    body = _dashboard_with_run(signed_in, run)
+    assert "Reminders have stopped" not in body and "sweep failed" not in body

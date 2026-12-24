@@ -45,6 +45,7 @@ main.py              Entrypoint — starts both bot listeners in threads
 pip install -r requirements.txt   # install deps
 python main.py                    # run both bots
 python -m cron.reminder_sweep     # run cron sweep manually
+python -m cron.reminder_sweep --dry-run   # rehearse: send and record nothing
 python -m web                     # run the web dashboard on :8000
 pytest                            # run tests
 ```
@@ -71,6 +72,7 @@ locally.
 - **Platform routing:** `bot/message.py` defines `Message(platform, user_id, chat_id, text)`. Both bot listeners normalise incoming messages to this dataclass before passing to the agent. Reply routing uses `msg.platform` + `msg.chat_id` — the agent is platform-agnostic.
 - **AI layer:** `GroqProvider` implements the `AIProvider` ABC. The LangGraph graph in `ai/graph.py` has nodes: `load_memory → agent → execute_tools → save_memory`. Tools are defined in `bot/functions.py`.
 - **Cron (`cron/reminder_sweep.py`):** Fires at offsets `[-7, -3, -1, 0, +1, +3, +7, +15, +30]` days relative to each document's expiry date. Each `(vehicle_id, expiry_field, expiry_date, trigger_offset)` is unique-constrained in `reminder_log` — if a row already exists the reminder was already sent. Renewing a document (changing the expiry date) naturally creates new rows with the new date, resetting the cycle.
+- **Rehearsal and sweep health:** `due_reminders()` is the one selector behind both the sweep and `--dry-run` / `SWEEP_DRY_RUN=1`. A rehearsal writes nothing at all, `ops.job_runs` included, or it would hide that the real sweep has stopped. The dashboard warns when the newest recorded run is over two days old or failed (`service.sweep_health`); unknown shows nothing.
 - **Database:** Supabase Postgres 17 — the shared `DropHunter_DB` project (ref and region in the Supabase dashboard, not recorded here — this repo is public), `public` schema, via psycopg2. Moved off the homelab box in Aug 2026 when its SSD failed; the homelab Postgres was the original home and Supabase was only a backup target. Connection string via `DATABASE_URI`.
   - **Use a pooler host.** `db.<ref>.supabase.co` has no A record at all — Supabase made direct connections IPv6-only, with IPv4 a paid add-on — and GitHub-hosted runners and Vercel functions are both IPv4-only. A direct URI there fails to *resolve*, not to authenticate, which reads as a timeout and sends you looking at credentials. Same database, same password, same psycopg2; only the hostname and the `postgres.<ref>` username format differ. Session pooler on 5432 for the sweep and local; transaction pooler on 6543 for serverless.
   - `db.dsn_warning()` detects a direct host and is logged at pool creation and appended to the `OperationalError`, so the failure explains itself. `python -m scripts.check_db` validates a candidate URI — host, port, A/AAAA records, a real query, and whether `web_users` exists — without printing the password.
@@ -107,6 +109,7 @@ GROQ_API_KEY            from console.groq.com
 AI_PROVIDER             groq
 CRON_NOTIFY_PLATFORM    discord | telegram (default discord)
 CRON_NOTIFY_CHAT_ID     override for cron chat ID
+SWEEP_DRY_RUN           1 to rehearse the sweep (default off)
 
 AUTH_MODE               dev | google | oidc | mock (default dev — signs in as DEV_USER)
 ALLOW_MOCK_SSO          1 to permit AUTH_MODE=mock; never on a serverless host
@@ -202,4 +205,4 @@ mark. That path is web-only, where logs are private to the host.
 ## GitHub Actions
 
 - **Reminder Sweep** (`.github/workflows/reminder_sweep.yml`) — self-hosted runner, runs daily at 07:00 IST (01:30 UTC). Routes to Discord. Secrets: `DATABASE_URI`, `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`.
-- `workflow_dispatch` is enabled — trigger manually from the GitHub Actions UI for testing.
+- `workflow_dispatch` is enabled. A manual run is a rehearsal unless you clear `dry_run`; scheduled runs are always real.
