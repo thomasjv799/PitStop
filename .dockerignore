@@ -1,8 +1,7 @@
-# .env.* as well as .env: `COPY . .` would otherwise bake .env.vercel, which
-# holds real credentials, into every image layer.
-.env
-.env.*
-!.env.example
+# .env.* as well as .env, in any directory: .env.vercel holds real credentials,
+# and anything the Dockerfile copies is baked into an image layer for good.
+**/.env
+**/.env.*
 .git
 .github
 .serena

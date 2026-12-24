@@ -1,0 +1,8 @@
+# Added by run.sh when DOMAIN is set. Ports 80 and 443 have to be reachable
+# from the internet for the certificate to be issued.
+services:
+  caddy:
+    ports:
+      - "${PUBLIC_BIND:-0.0.0.0}:${PUBLIC_HTTP_PORT:-80}:80"
+      - "${PUBLIC_BIND:-0.0.0.0}:${PUBLIC_HTTPS_PORT:-443}:443"
+      - "${PUBLIC_BIND:-0.0.0.0}:${PUBLIC_HTTPS_PORT:-443}:443/udp"

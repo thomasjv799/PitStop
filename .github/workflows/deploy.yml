@@ -1,0 +1,183 @@
+name: Deploy
+
+# Only ever started by a person. Merging to main deploys nothing from here.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Where to
+        type: choice
+        required: true
+        options: [aws, cloudflare, selfhosted]
+      action:
+        description: What to do. Only "deploy" changes anything.
+        type: choice
+        required: true
+        default: validate
+        options: [validate, plan, deploy]
+
+permissions:
+  contents: read
+
+# Two runs against one target would race. The second one waits.
+concurrency:
+  group: deploy-${{ inputs.target }}
+  cancel-in-progress: false
+
+env:
+  TARGET: ${{ inputs.target }}
+  ACTION: ${{ inputs.action }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - run: make -C infra validate TARGET="$TARGET"
+
+  # Plan needs the target's credentials as much as deploy does, so both use the
+  # GitHub environment named after the target. Required reviewers set on that
+  # environment therefore hold up either one.
+  run:
+    if: inputs.action != 'validate'
+    needs: validate
+    # The image is built for the machine that builds it. For an arm64 server
+    # set the repository variable DEPLOY_RUNNER to ubuntu-24.04-arm.
+    runs-on: ${{ vars.DEPLOY_RUNNER || 'ubuntu-latest' }}
+    environment: ${{ inputs.target }}
+    permissions:
+      contents: read
+      packages: write   # push the image, on deploy
+      id-token: write   # sign in to AWS without a stored key
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Check this target is configured
+        env:
+          AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          case "$TARGET" in
+            # This machine is thrown away afterwards. Terraform state kept on
+            # it would be lost, and the next run would build a second copy of
+            # everything, so remote state is not optional here.
+            aws) needed="AWS_ROLE_ARN AWS_REGION TF_STATE_BUCKET" ;;
+            cloudflare) needed="CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID TF_STATE_BUCKET" ;;
+            selfhosted) needed="SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS" ;;
+          esac
+          missing=""
+          for name in $needed; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Not configured for $TARGET. Missing from its GitHub environment:$missing"
+            exit 1
+          fi
+
+      # The commit names the image, so going back is deploying an older commit.
+      - name: Name the image
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA" >> "$GITHUB_ENV"
+
+      - name: Build and push the image
+        if: inputs.action == 'deploy'
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker build --tag "$IMAGE" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          docker push "$IMAGE"
+
+      - name: Sign in to AWS
+        if: inputs.target == 'aws'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - if: inputs.target != 'selfhosted'
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      - name: Run it (cloud)
+        if: inputs.target != 'selfhosted'
+        env:
+          TF_IN_AUTOMATION: "1"
+          TF_INPUT: "0"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          APP_NAME: ${{ vars.APP_NAME }}
+          ENVIRONMENT: ${{ vars.ENVIRONMENT }}
+          DOMAIN: ${{ vars.DOMAIN }}
+          AUTH_MODE: ${{ vars.AUTH_MODE }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          OIDC_ISSUER: ${{ vars.OIDC_ISSUER }}
+          OIDC_PROVIDER_NAME: ${{ vars.OIDC_PROVIDER_NAME }}
+          ENABLE_WEB: ${{ vars.ENABLE_WEB }}
+          ENABLE_BOTS: ${{ vars.ENABLE_BOTS }}
+          ENABLE_SWEEP: ${{ vars.ENABLE_SWEEP }}
+          DATABASE_URI: ${{ secrets.DATABASE_URI }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          OIDC_CLIENT_ID: ${{ secrets.OIDC_CLIENT_ID }}
+          OIDC_CLIENT_SECRET: ${{ secrets.OIDC_CLIENT_SECRET }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: |
+          # Terraform reads a setting from TF_VAR_<name>. A blank one has to be
+          # absent, or it would replace the default with nothing.
+          for name in APP_NAME ENVIRONMENT DOMAIN IMAGE AUTH_MODE ADMIN_EMAIL \
+              OIDC_ISSUER OIDC_PROVIDER_NAME ENABLE_WEB ENABLE_BOTS ENABLE_SWEEP \
+              DATABASE_URI SESSION_SECRET OIDC_CLIENT_ID OIDC_CLIENT_SECRET \
+              DISCORD_BOT_TOKEN DISCORD_CHANNEL_ID GROQ_API_KEY RESEND_API_KEY; do
+            if [ -n "${!name}" ]; then
+              export "TF_VAR_${name,,}=${!name}"
+            else
+              unset "$name"
+            fi
+          done
+          make -C infra init TARGET="$TARGET"
+          make -C infra "$ACTION" TARGET="$TARGET"
+
+      # The server keeps its own settings and secrets. All this sends is the
+      # compose files and the name of the image.
+      - name: Run it (over SSH)
+        if: inputs.target == 'selfhosted'
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          SSH_PORT: ${{ vars.SSH_PORT || '22' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/pitstop' }}
+        run: |
+          umask 077
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$RUNNER_TEMP/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          trap 'rm -f "$RUNNER_TEMP/key" "$RUNNER_TEMP/known_hosts"' EXIT
+          # shellcheck disable=SC2016
+          remote='work=$(mktemp -d) && tar -xf - -C "$work" && bash "$work/remote.sh"'
+          remote="$remote $(printf '%q ' "$ACTION" "$IMAGE" "$DEPLOY_PATH")"
+          remote="$remote; code=\$?; rm -rf \"\$work\"; exit \$code"
+          tar -C infra/selfhosted --exclude=.env -cf - . |
+            ssh -i "$RUNNER_TEMP/key" -p "$SSH_PORT" \
+              -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+              "$SSH_USER@$SSH_HOST" "$remote"

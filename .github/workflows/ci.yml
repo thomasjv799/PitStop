@@ -66,3 +66,51 @@ jobs:
       # An empty database to a complete one, using nothing but this repository.
       - run: python -m scripts.migrate
       - run: pytest -q -m integration
+
+  infra:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: pitstop:local
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      # No credentials here, and none are needed to validate.
+      - name: Validate every target
+        run: |
+          failed=""
+          for script in infra/*/run.sh; do
+            target=$(basename "$(dirname "$script")")
+            echo "::group::$target"
+            make -C infra validate TARGET="$target" || failed="$failed $target"
+            echo "::endgroup::"
+          done
+          [ -z "$failed" ] || { echo "::error::Did not validate:$failed"; exit 1; }
+      - run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
+      - name: Build the image
+        run: docker build -t "$IMAGE" .
+      - name: Check what is in it
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp -e GROQ_API_KEY=unused "$IMAGE" \
+            python -c 'import main, web.app, cron.daily, cron.reminder_sweep, bot.discord_bot, scripts.migrate'
+          docker run --rm "$IMAGE" python -c '
+          import os
+          from pathlib import Path
+          assert os.getuid() != 0, "runs as root"
+          found = [p for p in Path("/app").rglob("*") if p.name.startswith(".env")
+                   or p.name in ("tests", "docs", "infra")]
+          assert not found, found'
+      # The whole self-hosted stack from nothing, through its proxy.
+      - name: Start it
+        run: |
+          export AUTH_MODE=dev ENABLE_POSTGRES=true HTTP_PORT=18080
+          SESSION_SECRET=$(openssl rand -hex 32)
+          POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          export SESSION_SECRET POSTGRES_PASSWORD
+          make -C infra init TARGET=selfhosted
+          make -C infra deploy TARGET=selfhosted
+          curl -fsS http://localhost:18080/healthz | grep '"status":"ok"'
+          curl -fsS -c jar -o /dev/null -X POST http://localhost:18080/login
+          curl -fsS -b jar http://localhost:18080/ | grep '<title>Dashboard'
+          echo selfhosted | DELETE_DATA=yes make -C infra destroy TARGET=selfhosted

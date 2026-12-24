@@ -1,0 +1,192 @@
+# Start this through ./run.sh, not `docker compose up`: run.sh checks the
+# settings, picks which services are on and adds the right ports file. Used on
+# its own this file starts nothing, because every service has a profile.
+name: ${APP_NAME:-pitstop}-${ENVIRONMENT:-production}
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 200
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+x-app: &app
+  <<: *hardened
+  image: ${IMAGE:-pitstop:local}
+  init: true
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+
+services:
+  caddy:
+    <<: *hardened
+    image: caddy:2-alpine
+    profiles: [web]
+    user: "1000:1000"
+    # Lets an unprivileged user listen on 80 and 443 inside the container.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
+    mem_limit: 128m
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-http://localhost:80}
+    labels:
+      # A changed Caddyfile would otherwise not restart the container.
+      pitstop.caddyfile: ${CADDYFILE_SUM:-unknown}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # This directory is writable by anyone in the image, and a new volume
+      # copies that, which is what lets user 1000 keep certificates in it.
+      - caddy_data:/data/caddy
+    tmpfs: ["/config:size=1m,mode=1777"]
+    depends_on: [web]
+    networks:
+      edge:
+        ipv4_address: ${PROXY_IP:-10.231.24.10}
+
+  web:
+    <<: *app
+    profiles: [web]
+    command: [uvicorn, web.app:app, --host, 0.0.0.0, --port, "8000", --proxy-headers]
+    mem_limit: 384m
+    environment:
+      # Believe X-Forwarded-Proto from Caddy and from nobody else. Without it
+      # the app thinks it is on http and builds a callback URL that sign-in
+      # providers reject.
+      FORWARDED_ALLOW_IPS: ${PROXY_IP:-10.231.24.10}
+      SESSION_HTTPS_ONLY: ${SESSION_HTTPS_ONLY:-${DOMAIN:+1}}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-${DOMAIN:+https://${DOMAIN}/auth/callback}}
+      # The app reads a blank AUTH_MODE as dev, which has no password.
+      AUTH_MODE: ${AUTH_MODE:-google}
+      ALLOW_MOCK_SSO: ${ALLOW_MOCK_SSO:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_PROVIDER_NAME: ${OIDC_PROVIDER_NAME:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      DATABASE_URI: ${DATABASE_URI:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_TO: ${EMAIL_TO:-}
+      EMAIL_OFFSETS: ${EMAIL_OFFSETS:-}
+      ENABLE_EMAIL: ${ENABLE_EMAIL:-}
+      WEB_SOON_DAYS: ${WEB_SOON_DAYS:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+    networks: [edge, data]
+
+  bots:
+    <<: *app
+    profiles: [bots]
+    command: [python, main.py]
+    mem_limit: 512m
+    # The image's check only means something for the web process.
+    healthcheck:
+      disable: true
+    environment:
+      DATABASE_URI: ${DATABASE_URI:-}
+      DB_APP_NAME: pitstop-bots
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      DISCORD_CHANNEL_ID: ${DISCORD_CHANNEL_ID:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      ENABLE_TELEGRAM: ${ENABLE_TELEGRAM:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+    networks: [workers, data]
+
+  sweep:
+    <<: *app
+    profiles: [sweep]
+    # Runs `python -m cron.reminder_sweep` at 01:30 UTC every day.
+    command: [python, -m, cron.daily]
+    mem_limit: 256m
+    healthcheck:
+      disable: true
+    environment:
+      DATABASE_URI: ${DATABASE_URI:-}
+      DB_APP_NAME: pitstop-sweep
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      DISCORD_CHANNEL_ID: ${DISCORD_CHANNEL_ID:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_TO: ${EMAIL_TO:-}
+      EMAIL_OFFSETS: ${EMAIL_OFFSETS:-}
+      ENABLE_EMAIL: ${ENABLE_EMAIL:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+    networks: [workers, data]
+
+  postgres:
+    <<: *hardened
+    image: postgres:17-alpine
+    profiles: [postgres]
+    # The image's own postgres user, so nothing in it runs as root.
+    user: "70:70"
+    mem_limit: 512m
+    shm_size: 128m
+    stop_grace_period: 1m
+    environment:
+      POSTGRES_USER: pitstop
+      POSTGRES_DB: pitstop
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    tmpfs:
+      - /run/postgresql:uid=70,gid=70,mode=0775
+      - /tmp:size=64m,mode=1777
+    healthcheck:
+      # Over TCP: during first-time setup the server only answers its socket.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, pitstop, -d, pitstop]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+    networks: [data]
+
+  # Run once by `run.sh deploy`, before anything that needs the tables. It
+  # builds its own address and never sees DATABASE_URI, so it cannot be pointed
+  # at a hosted database by accident.
+  migrate:
+    <<: *app
+    profiles: [migrate]
+    command: [python, -m, scripts.migrate, --yes]
+    restart: "no"
+    mem_limit: 256m
+    healthcheck:
+      disable: true
+    environment:
+      DATABASE_URI: postgresql://pitstop:${POSTGRES_PASSWORD:-}@postgres:5432/pitstop
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+    networks: [data]
+
+networks:
+  # Caddy and the web app only. The address range is fixed because the web app
+  # has to know which address is the proxy.
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-10.231.24.0/28}
+  # A way out to Discord, Groq and Resend, with no way in to the web app.
+  workers:
+  # The database. No route to the internet.
+  data:
+    internal: true
+
+volumes:
+  caddy_data:
+  postgres_data:

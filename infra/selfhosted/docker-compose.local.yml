@@ -1,0 +1,5 @@
+# Added by run.sh when DOMAIN is empty. Reachable from this machine only.
+services:
+  caddy:
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8080}:80"
