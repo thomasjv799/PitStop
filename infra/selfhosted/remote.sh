@@ -20,6 +20,8 @@ case $DEPLOY_PATH in /*) ;; *) fail "DEPLOY_PATH must be an absolute path" ;; es
 
 # Exported, so it wins over the file for this run.
 export IMAGE ENV_FILE="$DEPLOY_PATH/.env"
+# What this prints ends up in a job log that anyone can read.
+export PUBLIC_LOG=1
 
 if [ "$ACTION" = plan ]; then
     exec bash "$FRESH/run.sh" plan

@@ -23,7 +23,7 @@ endif
 ifneq ($(words $(TARGET)),1)
 $(error TARGET must be one of: $(TARGETS))
 endif
-ifeq ($(filter $(TARGET),$(TARGETS)),)
+ifeq ($(filter $(TARGETS),$(TARGET)),)
 $(error TARGET must be one of: $(TARGETS))
 endif
 endif

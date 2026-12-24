@@ -4,6 +4,7 @@
 the Compose plugin but no running daemon. Nothing is started.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -60,6 +61,9 @@ def test_sign_in_without_a_password_is_refused_on_a_public_name(run, mode, goal)
     ({"AUTH_MODE": "", "ADMIN_EMAIL": ""}, ["ADMIN_EMAIL"]),
     ({"ENABLE_BOTS": "true"}, ["DISCORD_BOT_TOKEN", "GROQ_API_KEY"]),
     ({"ENABLE_SWEEP": "true"}, ["DISCORD_BOT_TOKEN", "DISCORD_CHANNEL_ID"]),
+    ({"ENABLE_SWEEP": "true", "CRON_NOTIFY_PLATFORM": "telegram"},
+     ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]),
+    ({"CRON_NOTIFY_PLATFORM": "email"}, ["CRON_NOTIFY_PLATFORM"]),
     ({"ENABLE_POSTGRES": "true", "DATABASE_URI": ""}, ["POSTGRES_PASSWORD"]),
     ({"ENABLE_POSTGRES": "true", "POSTGRES_PASSWORD": "abc"}, ["DATABASE_URI and ENABLE_POSTGRES"]),
     ({"DOMAIN": "https://pitstop.example.com"}, ["DOMAIN"]),
@@ -83,8 +87,49 @@ def test_the_address_and_processes_follow_the_settings(run):
     assert 'web_url = "http://localhost:9000"' in run("output", HTTP_PORT="9000", AUTH_MODE="dev")[1]
 
 
+@needs_compose
+def test_the_sweep_is_told_where_to_send_reminders(tmp_path):
+    env_file = tmp_path / "settings"
+    env_file.write_text("CRON_NOTIFY_PLATFORM=telegram\nCRON_NOTIFY_CHAT_ID=42\n"
+                        "TELEGRAM_BOT_TOKEN=t\nTELEGRAM_CHAT_ID=43\n", encoding="utf-8")
+    done = subprocess.run(
+        ["docker", "compose", "--env-file", str(env_file), "-f",
+         str(SELFHOSTED / "docker-compose.yml"), "--profile", "sweep", "config", "--format", "json"],
+        check=True, capture_output=True, text=True, env=_env())
+    sweep = json.loads(done.stdout)["services"]["sweep"]["environment"]
+    assert (sweep["CRON_NOTIFY_PLATFORM"], sweep["CRON_NOTIFY_CHAT_ID"]) == ("telegram", "42")
+    assert (sweep["TELEGRAM_BOT_TOKEN"], sweep["TELEGRAM_CHAT_ID"]) == ("t", "43")
+
+
+@pytest.mark.parametrize("public", [False, True])
+def test_a_crashing_worker_is_not_quoted_in_a_public_log(tmp_path, public):
+    """A stand-in docker: every process restarts, and its log names the database."""
+    (tmp_path / "docker").write_text('''#!/usr/bin/env bash
+case "$*" in
+  *"config --environment"*) env; cat "$ENV_FILE" ;;
+  *" ps -aq bots"*) echo id ;;
+  inspect*) echo "$RANDOM$RANDOM" ;;
+  *" logs "*) echo 'failed for user "postgres.demoref"' ;;
+esac
+''', encoding="utf-8")
+    (tmp_path / "sleep").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    for name in ("docker", "sleep"):
+        (tmp_path / name).chmod(0o755)
+    env_file = tmp_path / "settings"
+    env_file.write_text("IMAGE=demo:1\nENABLE_WEB=false\nENABLE_BOTS=true\nDATABASE_URI=x\n"
+                        "DISCORD_BOT_TOKEN=x\nGROQ_API_KEY=x\n", encoding="utf-8")
+    env = _env(ENV_FILE=str(env_file), **({"PUBLIC_LOG": "1"} if public else {}))
+    env["PATH"] = f"{tmp_path}:{env['PATH']}"
+    done = subprocess.run(["bash", str(SELFHOSTED / "run.sh"), "deploy"], check=False,
+                          capture_output=True, text=True, env=env)
+    assert done.returncode != 0
+    assert "keeps exiting" in done.stderr
+    assert ("demoref" in done.stdout + done.stderr) is not public
+
+
 def test_the_makefile_only_accepts_the_three_targets():
-    for args in ([], ["TARGET=gcp"], ["TARGET=aws selfhosted"], ["TARGET=../selfhosted"]):
+    for args in ([], ["TARGET=gcp"], ["TARGET=aws selfhosted"], ["TARGET=../selfhosted"],
+                 ["TARGET=%"]):
         done = subprocess.run(["make", "-C", str(INFRA), "plan", *args], check=False,
                               capture_output=True, text=True, env=_env())
         assert done.returncode != 0
@@ -109,7 +154,7 @@ def server(tmp_path):
     home.mkdir()
     (home / ".env").write_text("SESSION_SECRET=keep\nIMAGE=old:1\nDOMAIN=a.example\n", encoding="utf-8")
     (upload / "run.sh").write_text(
-        'echo "ran $1 $IMAGE $ENV_FILE"; exit "${FAKE_EXIT:-0}"\n', encoding="utf-8")
+        'echo "ran $1 $IMAGE $ENV_FILE public=$PUBLIC_LOG"; exit "${FAKE_EXIT:-0}"\n', encoding="utf-8")
 
     def _run(action, image="ghcr.io/demo/app:abc", path=home, **env):
         done = subprocess.run(["bash", str(upload / "remote.sh"), action, image, str(path)],
@@ -122,7 +167,7 @@ def test_a_remote_deploy_changes_only_the_image(server):
     run_remote, home = server
     code, out = run_remote("deploy")
     assert code == 0
-    assert f"ran deploy ghcr.io/demo/app:abc {home}/.env" in out
+    assert f"ran deploy ghcr.io/demo/app:abc {home}/.env public=1" in out
     assert "old:1" in out                          # what to go back to
     assert sorted((home / ".env").read_text(encoding="utf-8").splitlines()) == [
         "DOMAIN=a.example", "IMAGE=ghcr.io/demo/app:abc", "SESSION_SECRET=keep"]

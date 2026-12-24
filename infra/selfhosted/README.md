@@ -55,9 +55,10 @@ None of them runs as root. Each has a read-only filesystem, no Linux
 capabilities, a memory limit and rotated logs. Postgres is on a network with no
 way out.
 
-**The sweep** also runs when it starts, if it is past 01:30 UTC. Each reminder
-belongs to one exact day, so a machine that was off at half past one would
-otherwise skip that day for good. Anything already sent is not sent again.
+**The sweep** also runs when it starts, if it is past 01:30 UTC, so a machine
+that was off at half past one sends that day's reminders late and not a day
+late. It looks back two days, so a machine that is off for longer does lose some.
+Anything already sent is not sent again.
 Disable the GitHub Actions "Reminder Sweep" workflow before turning this on.
 
 ## Day to day
@@ -74,9 +75,9 @@ instead.
 
 **Roll back.** Check out the previous commit and `deploy`, or put the previous
 `IMAGE` back. The image is built or pulled before anything is stopped. If the
-new version does not become healthy, or the bots keep exiting, `deploy` fails and says why, but the old
-one is already gone, so roll back then. Migrations are not undone; they are
-written so that older code keeps working.
+new version does not become healthy, or the bots keep exiting, `deploy` fails
+and says why, but the old one is already gone, so roll back then. Migrations are
+not undone; they are written so that older code keeps working.
 
 **Back up** the bundled database. Nothing else does:
 
@@ -108,7 +109,8 @@ that key as a root password.
 
 The workflow sends the compose files and the name of the image. Settings and
 secrets stay on the server, and only the `IMAGE` line is changed, after a deploy
-that worked. For an arm64 server set the repository variable `DEPLOY_RUNNER` to
+that worked. The job log is public for a public repository. It shows the address
+and which services run, but never their logs: read those on the server. For an arm64 server set the repository variable `DEPLOY_RUNNER` to
 `ubuntu-24.04-arm`.
 
 ## Cost

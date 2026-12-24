@@ -5,9 +5,10 @@ and the cloud targets have their own and run `cron.reminder_sweep` directly.
 
 It looks at the clock once a minute instead of sleeping until the next run, so
 a suspended machine or a corrected clock cannot make it miss the day. A box
-that was off at 01:30 catches up when it starts: each reminder belongs to one
-exact day, so a day that is skipped is never made up. Running twice is safe,
-because reminder_log records what has already gone out.
+that was off at 01:30 runs the sweep when it starts, so reminders are late by
+hours and not by a day. The sweep itself looks back only CATCH_UP_DAYS; after a
+longer gap a reminder is lost. Running twice is safe, because reminder_log
+records what has already gone out.
 """
 
 import logging
@@ -46,7 +47,7 @@ def run_with_retries() -> bool:
         logger.error("sweep attempt %d of %d failed", attempt, ATTEMPTS)
         if attempt < ATTEMPTS:
             time.sleep(RETRY_SECONDS)
-    logger.error("giving up until tomorrow, so today's reminders may be missing")
+    logger.error("giving up until tomorrow, so today's reminders may be late")
     return False
 
 

@@ -38,6 +38,9 @@ jobs:
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_wrapper: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       - run: make -C infra validate TARGET="$TARGET"
 
   # Plan needs the target's credentials as much as deploy does, so both use the
@@ -74,9 +77,10 @@ jobs:
           case "$TARGET" in
             # This machine is thrown away afterwards. Terraform state kept on
             # it would be lost, and the next run would build a second copy of
-            # everything, so remote state is not optional here.
+            # everything, so remote state is not optional here. Cloudflare keeps
+            # no state file.
             aws) needed="AWS_ROLE_ARN AWS_REGION TF_BACKEND_HCL" ;;
-            cloudflare) needed="CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID TF_BACKEND_HCL" ;;
+            cloudflare) needed="CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID" ;;
             selfhosted) needed="SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS" ;;
           esac
           missing=""
@@ -115,7 +119,12 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      - if: inputs.target != 'selfhosted'
+      - if: inputs.target == 'cloudflare'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - if: inputs.target == 'aws'
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_wrapper: false
@@ -141,25 +150,19 @@ jobs:
           ENABLE_EMAIL: ${{ vars.ENABLE_EMAIL }}
           AWS_REGION: ${{ vars.AWS_REGION }}
           CPU_ARCHITECTURE: ${{ vars.CPU_ARCHITECTURE }}
-          DATABASE_URI: ${{ secrets.DATABASE_URI }}
-          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
-          OIDC_CLIENT_ID: ${{ secrets.OIDC_CLIENT_ID }}
-          OIDC_CLIENT_SECRET: ${{ secrets.OIDC_CLIENT_SECRET }}
-          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
-          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          WORKERS_SUBDOMAIN: ${{ vars.WORKERS_SUBDOMAIN }}
         run: |
-          # Where the state lives, in Terraform's backend format.
-          (umask 077; printf '%s\n' "$TF_BACKEND_HCL" > "$RUNNER_TEMP/backend.hcl")
-          export TF_BACKEND_CONFIG="$RUNNER_TEMP/backend.hcl"
-          # Each setting goes in under its own name and as TF_VAR_<name>. A
+          if [ "$TARGET" = aws ]; then
+            # Where the state lives, in Terraform's backend format.
+            (umask 077; printf '%s\n' "$TF_BACKEND_HCL" > "$RUNNER_TEMP/backend.hcl")
+            export TF_BACKEND_CONFIG="$RUNNER_TEMP/backend.hcl"
+          fi
+          # The application's own secrets are kept by each target and are not
+          # needed here. Each setting goes in under its own name and as TF_VAR_<name>. A
           # blank one has to be absent, or it would replace the default.
           for name in APP_NAME ENVIRONMENT DOMAIN IMAGE AUTH_MODE ADMIN_EMAIL \
               OIDC_ISSUER OIDC_PROVIDER_NAME ENABLE_WEB ENABLE_BOTS ENABLE_SWEEP \
-              ENABLE_EMAIL AWS_REGION CPU_ARCHITECTURE \
-              DATABASE_URI SESSION_SECRET OIDC_CLIENT_ID OIDC_CLIENT_SECRET \
-              DISCORD_BOT_TOKEN DISCORD_CHANNEL_ID GROQ_API_KEY RESEND_API_KEY; do
+              ENABLE_EMAIL AWS_REGION CPU_ARCHITECTURE WORKERS_SUBDOMAIN; do
             if [ -n "${!name}" ]; then
               export "TF_VAR_${name,,}=${!name}"
             else

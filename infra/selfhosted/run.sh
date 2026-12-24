@@ -82,6 +82,7 @@ load() {
     DATABASE_URI=$(get DATABASE_URI)
     POSTGRES_PASSWORD=$(get POSTGRES_PASSWORD)
     HTTP_PORT=$(get HTTP_PORT 8080)
+    NOTIFY=$(get CRON_NOTIFY_PLATFORM discord)
     ALLOW_MOCK_SSO=""
 
     check_values
@@ -139,6 +140,7 @@ check_values() {
                 problem "AUTH_MODE=$AUTH_MODE signs anyone in with no password, so it cannot be used with a DOMAIN. Use google or oidc" ;;
         *) problem "AUTH_MODE must be google, oidc, dev or mock" ;;
     esac
+    case $NOTIFY in discord|telegram) ;; *) problem "CRON_NOTIFY_PLATFORM must be discord or telegram" ;; esac
     if on "$ENABLE_POSTGRES" && [ -n "$DATABASE_URI" ]; then
         problem "DATABASE_URI and ENABLE_POSTGRES=true are both set. Clear one of them"
     fi
@@ -158,7 +160,15 @@ check_secrets() {
         esac
     fi
     if on "$ENABLE_BOTS"; then need DISCORD_BOT_TOKEN; need GROQ_API_KEY; fi
-    if on "$ENABLE_SWEEP"; then need DISCORD_BOT_TOKEN; need DISCORD_CHANNEL_ID; fi
+    if on "$ENABLE_SWEEP"; then
+        if [ "$NOTIFY" = telegram ]; then
+            need TELEGRAM_BOT_TOKEN
+            [ -n "$(get CRON_NOTIFY_CHAT_ID)" ] || need TELEGRAM_CHAT_ID
+        else
+            need DISCORD_BOT_TOKEN
+            [ -n "$(get CRON_NOTIFY_CHAT_ID)" ] || need DISCORD_CHANNEL_ID
+        fi
+    fi
 }
 
 stop_on_problems() {
@@ -323,6 +333,9 @@ check_workers() {
     sleep 15
     after=$(for service in $workers; do restarts "$service"; done)
     [ "$before" = "$after" ] || {
+        # A failed database connection names the host and the user.
+        [ -z "${PUBLIC_LOG:-}" ] ||
+            fail "a process keeps exiting. To see why, run on the server: ./run.sh compose logs $workers"
         for service in $workers; do compose logs --no-log-prefix --tail 5 "$service" >&2; done
         fail "a process keeps exiting. The last lines of its log are above"
     }

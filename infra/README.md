@@ -78,8 +78,11 @@ tags named `v*`.
 | Target | Secrets | Variables |
 | --- | --- | --- |
 | selfhosted | `SSH_HOST`, `SSH_USER`, `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS` | optional `SSH_PORT`, `DEPLOY_PATH` |
-| aws | `TF_BACKEND_HCL`, `ADMIN_EMAIL`; the application secrets stay in AWS | `AWS_ROLE_ARN`, `AWS_REGION`, any setting above in upper case |
-| cloudflare | `TF_BACKEND_HCL`, `ADMIN_EMAIL`, `CLOUDFLARE_API_TOKEN`, the application secrets above | `CLOUDFLARE_ACCOUNT_ID`, any setting above in upper case |
+| aws | `TF_BACKEND_HCL`, `ADMIN_EMAIL` | `AWS_ROLE_ARN`, `AWS_REGION`, any setting above in upper case |
+| cloudflare | `CLOUDFLARE_API_TOKEN`, `ADMIN_EMAIL` | `CLOUDFLARE_ACCOUNT_ID`, optional `WORKERS_SUBDOMAIN`, any setting above in upper case |
+
+The application secrets are not among them. Each target keeps its own copy, set
+once as its README describes, so a deploy never handles them.
 
 `deploy` builds the image from the chosen commit and pushes it to
 `ghcr.io/<owner>/<repo>:<commit>`. A new GHCR package is private, so either make
@@ -91,7 +94,7 @@ used again, not rebuilt.
 
 `TF_BACKEND_HCL` is the text of a Terraform backend file, saying where the state
 is kept. The runner is deleted after each run and state left on it would go too,
-so a cloud target refuses to run without it.
+so aws refuses to run without it. Cloudflare keeps no state file.
 
 This repository is public and so are its job logs. Secrets are masked in them;
-addresses and domains given as variables are not.
+addresses and domains are not.

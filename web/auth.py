@@ -55,8 +55,16 @@ def oauth():
 
 
 def current_user(request: Request) -> Optional[dict[str, Any]]:
+    """Who the session says this is, if the current mode would have said so.
+
+    A session outlives a change of AUTH_MODE, because the secret that signs it
+    does not change with it. Without the comparison a leftover dev session
+    would still be an administrator after switching to Google.
+    """
     user = request.session.get(SESSION_KEY)
-    return user if isinstance(user, dict) else None
+    if not isinstance(user, dict) or user.get("mode") != settings.auth_mode:
+        return None
+    return user
 
 
 def _deny(request: Request, location: str, detail: str) -> HTTPException:
