@@ -112,35 +112,21 @@ async def _refuse_when_misconfigured(request: Request, call_next):
         )
 
 
-def _greeting(name: str) -> str:
-    """`Good morning, Thomas`. Server local time — this is a single-timezone
-    homelab app, so the server clock is the user's clock."""
-    hour = datetime.now().hour
-    part = "morning" if hour < 12 else "afternoon" if hour < 17 else "evening"
-    first = (name or "").strip().split(" ")[0]
-    return f"Good {part}, {first}" if first else f"Good {part}"
-
-
-def _sweep_line() -> str:
-    """`Last sweep 30 Aug 2026, 07:00 · 2 reminders sent`, or ''."""
-    try:
-        sweep = db.get_last_sweep()
-    except Exception:
-        logger.warning("could not read last sweep", exc_info=True)
-        return ""
-    if not sweep or not sweep.get("last_sent"):
-        return ""
-    when = sweep["last_sent"]
-    stamp = when.strftime("%d %b %Y, %H:%M") if isinstance(when, datetime) else str(when)
-    count = int(sweep.get("sent") or 0)
-    return f"Last sweep {stamp} · {count} reminder{'s' if count != 1 else ''} sent"
-
-
-def _sweep_health() -> dict:
+def _last_sweep() -> Optional[dict]:
     """Never a reason for the dashboard to fail: not knowing shows nothing."""
+    try:
+        return db.get_last_sweep()
+    except Exception as exc:
+        logger.warning("could not read the last reminder (%s)", type(exc).__name__)
+        return None
+
+
+def _sweep_health(last_sweep: Optional[dict]) -> dict:
+    """Likewise."""
     now = datetime.now(timezone.utc)
     try:
-        return service.sweep_health(db.get_last_sweep_run(), now)
+        return service.sweep_health(
+            db.get_last_sweep_run(), now, (last_sweep or {}).get("last_sent"))
     except Exception as exc:
         logger.warning("could not read sweep history (%s)", type(exc).__name__)
         return service.sweep_health(None, now)
@@ -218,17 +204,22 @@ def dashboard(
     error: Optional[str] = None,
     user: dict = Depends(auth.require_approved),
 ):
-    """Counts, then the queue of documents that actually need doing."""
+    """What is due, soonest first, and what the next 90 days hold."""
     today = _today()
     fleet = load_fleet(today)
+    groups = service.queue_groups(fleet)
+    last_sweep = _last_sweep()
     return page(
         request, "dashboard.html", "dashboard",
         user=user,
-        greeting=_greeting(user.get("name") or user.get("sub", "")),
+        heading=service.queue_heading(groups) if fleet else "No vehicles yet",
         stats=service.summarise(fleet),
-        queue=service.queue_items(fleet),
-        sweep=_sweep_line(),
-        sweep_health=_sweep_health(),
+        groups=groups,
+        upcoming=service.next_due(fleet),
+        horizon=service.horizon(fleet, today),
+        future=TIMELINE_FUTURE,
+        last_reminder=service.last_reminder_line(last_sweep),
+        sweep_health=_sweep_health(last_sweep),
         notice=notice, error=error,
     )
 
@@ -254,8 +245,8 @@ def fleet(
 
     return page(
         request, "fleet.html", "fleet",
-        user=user, rows=rows, stats=stats, scope=scope,
-        sweep=_sweep_line(), notice=notice, error=error,
+        user=user, rows=[{**row, "card": service.fleet_card(row)} for row in rows],
+        stats=stats, scope=scope, notice=notice, error=error,
     )
 
 
@@ -266,17 +257,12 @@ def timeline(request: Request, user: dict = Depends(auth.require_approved)):
     rows = service.timeline_rows(fleet)
     return page(
         request, "timeline.html", "timeline",
-        user=user, rows=rows, stats=service.summarise(fleet),
-        clear=len(fleet) - len(rows),
-        today_position=service.TODAY_POSITION,
+        user=user, rows=rows, total=len(fleet), clear=len(fleet) - len(rows),
+        groups=service.timeline_groups(fleet),
+        upcoming=service.next_due(fleet),
+        months=service.timeline_months(today),
+        today_position=service.TODAY_POSITION, rail_min=service.RAIL_MIN,
         past=TIMELINE_PAST, future=TIMELINE_FUTURE,
-        ticks=[
-            {"label": f"−{TIMELINE_PAST}d", "left": 0},
-            {"label": "Today", "left": service.TODAY_POSITION, "is_today": True},
-            {"label": "+30d", "left": service.timeline_position(30)},
-            {"label": "+60d", "left": service.timeline_position(60)},
-            {"label": f"+{TIMELINE_FUTURE}d", "left": 100},
-        ],
     )
 
 

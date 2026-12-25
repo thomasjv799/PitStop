@@ -205,10 +205,10 @@ def test_dashboard_queues_documents_not_vehicles(signed_in):
     assert "reminders paused" in body
 
 
-def test_dashboard_tiles_count_the_fleet(signed_in):
+def test_dashboard_heading_answers_what_is_due(signed_in):
     body = signed_in.get("/").text
-    assert ">1<" in body and "overdue" in body
-    assert "due within 30 days" in body
+    assert "<h1>1 overdue, 1 due this week</h1>" in body
+    assert "2 of 3 vehicles" in body
 
 
 def test_matrix_renders_chips_and_plain_dates(signed_in):
@@ -254,7 +254,7 @@ def test_timeline_clamps_a_long_overdue_document_to_the_left_edge(signed_in):
          patch("web.app.db.get_reminder_counts", return_value=[]):
         body = signed_in.get("/timeline").text
     assert "KL09ZZ0001" in body
-    assert 'style="left:0.0%"' in body or 'style="left:0%"' in body
+    assert re.search(r'class="mark tone-over"\s+style="left:0\.0%', body)
 
 
 def test_vehicle_detail_shows_every_column_and_the_ladder(signed_in):

@@ -54,6 +54,24 @@ def classify(days: Optional[int], snoozed: bool, soon_days: int = SOON_DAYS) -> 
     return "ok"
 
 
+def plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def state_text(days: Optional[int], snoozed: bool) -> str:
+    """The same fact as the chip, in words. `−11d` is not something a screen
+    reader can say, so this is what a document's accessible name ends with."""
+    if days is None:
+        return "no date recorded"
+    if days == 0:
+        text = "expires today"
+    elif days < 0:
+        text = f"overdue by {plural(-days, 'day')}"
+    else:
+        text = f"due in {plural(days, 'day')}"
+    return f"{text}, reminders paused" if snoozed else text
+
+
 def next_offset(days: Optional[int]) -> Optional[int]:
     """The next cron offset that will fire for a document `days` out.
 
@@ -102,6 +120,7 @@ def build_cell(
         "days": days,
         "days_text": format_days(days) if days is not None else "",
         "status": status,
+        "state_text": state_text(days, snooze is not None),
         "snooze": snooze,
         "snoozed_until": snooze.get("snoozed_until") if snooze else None,
         "snooze_reason": (snooze.get("reason") if snooze else None) or "",
@@ -231,6 +250,23 @@ def safe_back(raw: str) -> str:
 # ── the action queue (dashboard) ─────────────────────────────────────────
 
 
+def _documents(rows: Iterable[dict]) -> list[dict[str, Any]]:
+    """Every dated document, flattened out of its vehicle, soonest first."""
+    out = [
+        {
+            **cell,
+            "vehicle_id": row["id"],
+            "nickname": row["nickname"],
+            "registration_number": row["registration_number"],
+            "owner_name": row["owner_name"],
+            "headline": _headline(cell),
+        }
+        for row in rows for cell in row["cells"] if cell["date"]
+    ]
+    out.sort(key=lambda i: (i["days"], i["nickname"]))
+    return out
+
+
 def queue_items(rows: Iterable[dict]) -> list[dict[str, Any]]:
     """Every document that needs doing, most urgent first.
 
@@ -239,36 +275,132 @@ def queue_items(rows: Iterable[dict]) -> list[dict[str, Any]]:
     Snoozed documents come last: they are shown so a snooze can be undone,
     not because they need action.
     """
-    items: list[dict[str, Any]] = []
-    for row in rows:
-        for cell in row["cells"]:
-            if cell["status"] not in ("overdue", "soon", "snoozed"):
-                continue
-            items.append({
-                **cell,
-                "vehicle_id": row["id"],
-                "nickname": row["nickname"],
-                "registration_number": row["registration_number"],
-                "owner_name": row["owner_name"],
-                "headline": _headline(cell),
-            })
-    items.sort(key=lambda i: (i["status"] == "snoozed", i["days"] if i["days"] is not None else 0))
+    items = [i for i in _documents(rows) if i["status"] in ("overdue", "soon", "snoozed")]
+    items.sort(key=lambda i: i["status"] == "snoozed")      # stable: still soonest first
     return items
 
 
 def _headline(cell: dict) -> str:
-    """`Pollution (PUCC) expired 11 days ago` — the queue card's one line."""
+    """`Pollution (PUCC) expired 11 days ago` — one document in one line."""
     label, days = cell["long_label"], cell["days"]
     if days is None:
         return f"{label} has no date recorded"
-    if cell["status"] == "snoozed":
-        word = "overdue" if days < 0 else "due"
-        return f"{label} {word} {abs(days)} days — reminders paused"
     if days < 0:
-        return f"{label} expired {abs(days)} day{'' if abs(days) == 1 else 's'} ago"
-    if days == 0:
-        return f"{label} expires today"
-    return f"{label} due in {days} day{'' if days == 1 else 's'}"
+        text = f"{label} expired {plural(-days, 'day')} ago"
+    elif days == 0:
+        text = f"{label} expires today"
+    else:
+        text = f"{label} due in {plural(days, 'day')}"
+    return f"{text}, reminders paused" if cell["status"] == "snoozed" else text
+
+
+THIS_WEEK = 7
+
+
+def queue_groups(rows: Iterable[dict], soon_days: int = SOON_DAYS) -> list[dict[str, Any]]:
+    """The queue cut where the urgency changes. Empty groups are left out."""
+    items = queue_items(rows)
+    # The window is configurable, so the last group only claims to be a month
+    # when it is about one.
+    later = "This month" if THIS_WEEK < soon_days <= 31 else f"Next {soon_days} days"
+    groups = (
+        ("overdue", "Overdue", [i for i in items if i["status"] == "overdue"]),
+        ("week", "This week",
+         [i for i in items if i["status"] == "soon" and i["days"] <= THIS_WEEK]),
+        ("month", later,
+         [i for i in items if i["status"] == "soon" and i["days"] > THIS_WEEK]),
+        ("paused", "Paused", [i for i in items if i["status"] == "snoozed"]),
+    )
+    return [{"key": k, "title": t, "entries": found} for k, t, found in groups if found]
+
+
+def queue_heading(groups: Iterable[dict]) -> str:
+    """`2 overdue, 3 due this week` — the page's one-line answer."""
+    count = {g["key"]: len(g["entries"]) for g in groups}
+    overdue, week, month = (count.get(k, 0) for k in ("overdue", "week", "month"))
+    if overdue and week:
+        return f"{overdue} overdue, {week} due this week"
+    if overdue:
+        return f"{plural(overdue, 'document')} overdue"
+    if week:
+        return f"{plural(week, 'document')} due this week"
+    if month:
+        return f"{plural(month, 'document')} due soon"
+    return "Nothing is due"
+
+
+def next_due(rows: Iterable[dict]) -> Optional[dict[str, Any]]:
+    """The first document still ahead of us that nobody has paused."""
+    return next((i for i in _documents(rows)
+                 if i["days"] >= 0 and i["status"] != "snoozed"), None)
+
+
+# ── the horizon (dashboard) ──────────────────────────────────────────────
+
+
+# Weeks, because a day is under four pixels wide on a phone and a mark has to
+# be something you can hit. The most a week stacks before the rest become "+N".
+HORIZON_LEVELS = 4
+
+
+def horizon(rows: Iterable[dict], today: date) -> dict[str, Any]:
+    """What expires in the next 90 days, one column per week.
+
+    Documents that have already lapsed are not on it: it looks ahead, and the
+    overdue list is right beside it.
+    """
+    weeks = TIMELINE_FUTURE // 7 + 1
+    columns: list[list[dict]] = [[] for _ in range(weeks)]
+    for item in _documents(rows):
+        if 0 <= item["days"] <= TIMELINE_FUTURE:
+            columns[item["days"] // 7].append(item)
+
+    marks, more = [], []
+    for week, items in enumerate(columns):
+        shown = items if len(items) <= HORIZON_LEVELS else items[:HORIZON_LEVELS - 1]
+        marks += [{**item, "week": week, "level": level} for level, item in enumerate(shown)]
+        if len(items) > len(shown):
+            more.append({"week": week, "level": len(shown), "count": len(items) - len(shown),
+                         "from_text": format_long_date(today + timedelta(days=week * 7))})
+
+    labels = []
+    for month in _month_starts(today, today + timedelta(days=TIMELINE_FUTURE)):
+        week = (month - today).days // 7
+        # The first column belongs to the word "Today", the last has no room.
+        # On a phone "Today" reaches into the second as well.
+        if 1 <= week < weeks - 1:
+            labels.append({"week": week, "label": month.strftime("%b"), "tight": week == 1})
+    return {
+        "weeks": weeks,
+        "levels": max([len(c) for c in columns if len(c) <= HORIZON_LEVELS]
+                      + [HORIZON_LEVELS for _ in more] + [1]),
+        "marks": marks, "more": more, "labels": labels,
+        "total": sum(len(c) for c in columns),
+    }
+
+
+def _month_starts(first: date, last: date) -> list[date]:
+    """The 1st of every month from `first` to `last`, both included."""
+    out, at = [], first.replace(day=1)
+    while at <= last:
+        if at >= first:
+            out.append(at)
+        at = (at + timedelta(days=32)).replace(day=1)
+    return out
+
+
+# ── a vehicle as a card (the fleet, on a phone) ──────────────────────────
+
+
+def fleet_card(row: dict) -> dict[str, Any]:
+    """What a card shows: the documents to act on, then the next date after them."""
+    dated = sorted((c for c in row["cells"] if c["date"]), key=lambda c: c["days"])
+    return {
+        "attention": [c for c in dated if c["status"] in ATTENTION],
+        "next": next((c for c in dated if c["status"] == "ok"), None),
+        "paused": sum(1 for c in dated if c["status"] == "snoozed"),
+        "dated": bool(dated),
+    }
 
 
 # ── the timeline page ────────────────────────────────────────────────────
@@ -288,6 +420,38 @@ def timeline_position(days: int) -> float:
 TODAY_POSITION = TIMELINE_PAST / (TIMELINE_PAST + TIMELINE_FUTURE) * 100
 
 
+# The narrowest the rail is ever drawn, in pixels; app.css holds it to that.
+# Chips are placed as if it were that narrow, so on any wider screen they only
+# get further apart.
+RAIL_MIN = 520
+
+
+def _chip_width(text: str) -> float:
+    """A generous guess at a 12px chip's width, as a percentage of the rail."""
+    return (len(text) * 7 + 22) / RAIL_MIN * 100
+
+
+def _place(marks: list[dict]) -> int:
+    """Give each mark a side and a lane so that no two overlap.
+
+    A chip hangs to the right of its date, or to the left when it would run off
+    the end. Returns how many lanes that took.
+    """
+    lanes: list[float] = []      # where each lane is next free
+    for mark in marks:
+        width = _chip_width(mark["text"])
+        mark["flipped"] = mark["left"] + width > 100
+        mark["start"] = mark["left"] - width if mark["flipped"] else mark["left"]
+        mark["end"] = mark["start"] + width
+    for mark in sorted(marks, key=lambda m: m["start"]):
+        lane = next((n for n, free in enumerate(lanes) if free <= mark["start"]), len(lanes))
+        if lane == len(lanes):
+            lanes.append(0)
+        lanes[lane] = mark["end"]
+        mark["lane"] = lane
+    return len(lanes)
+
+
 def timeline_rows(rows: Iterable[dict]) -> list[dict[str, Any]]:
     """Only vehicles with something inside the window, each with its marks."""
     out = []
@@ -302,21 +466,45 @@ def timeline_rows(rows: Iterable[dict]) -> list[dict[str, Any]]:
             # the left edge instead. Only far-future dates are filtered out.
             if days > TIMELINE_FUTURE:
                 continue
+            clamped = days < -TIMELINE_PAST
+            # Off the scale, the year is the only clue to how long ago it was.
+            when = cell["date_text"] if clamped else cell["date"].strftime("%d %b")
             marks.append({
-                "label": cell["label"],
-                "long_label": cell["long_label"],
-                "field": cell["field"],
-                "status": cell["status"],
-                "days": days,
-                "days_text": cell["days_text"],
-                "date_text": cell["date_text"],
+                **cell,
                 "left": round(timeline_position(days), 2),
-                "clamped": days < -TIMELINE_PAST,
+                "clamped": clamped,
+                "text": f"{cell['label']} {when}",
             })
         if marks:
-            marks.sort(key=lambda m: m["left"])
-            out.append({**row, "marks": marks})
+            marks.sort(key=lambda m: m["days"])
+            out.append({**row, "marks": marks, "lanes": _place(marks)})
     return out
+
+
+def timeline_months(today: date) -> list[dict[str, Any]]:
+    """Where each month begins on the rail."""
+    out = []
+    for month in _month_starts(today - timedelta(days=TIMELINE_PAST),
+                               today + timedelta(days=TIMELINE_FUTURE)):
+        left = round(timeline_position((month - today).days), 2)
+        # January carries the year, since that is where it changes. A month
+        # beginning at the very end has a line but no room for its name.
+        name = month.strftime("%b %Y" if month.month == 1 else "%b")
+        out.append({"left": left, "label": name if left <= 90 else ""})
+    return out
+
+
+def timeline_groups(rows: Iterable[dict]) -> list[dict[str, Any]]:
+    """The same documents as a list: what has lapsed, then month by month."""
+    groups: list[dict[str, Any]] = []
+    for item in _documents(rows):
+        if item["days"] > TIMELINE_FUTURE:
+            continue
+        title = "Overdue" if item["days"] < 0 else item["date"].strftime("%B %Y")
+        if not groups or groups[-1]["title"] != title:
+            groups.append({"title": title, "entries": []})
+        groups[-1]["entries"].append(item)
+    return groups
 
 
 # ── the vehicle detail page ──────────────────────────────────────────────
@@ -566,8 +754,14 @@ def blank_form() -> dict[str, str]:
 SWEEP_STALE_AFTER = timedelta(days=2)
 
 
-def sweep_health(run: Optional[dict], now: datetime) -> dict[str, Any]:
+def sweep_health(
+    run: Optional[dict], now: datetime, last_sent: Optional[datetime] = None,
+) -> dict[str, Any]:
     """Whether reminders are going out, judged by the newest recorded run.
+
+    `last_sent` is the newest reminder in reminder_log. Only a sweep sends one,
+    so a reminder newer than the newest run means the run history is what has
+    fallen behind, and the reminder is the better evidence.
 
     `state` is ok, stale, failed or unknown. Unknown covers both "never
     recorded" and "could not read", and is not a fault: a new installation has
@@ -576,6 +770,14 @@ def sweep_health(run: Optional[dict], now: datetime) -> dict[str, Any]:
     started = (run or {}).get("started_at")
     if not started:
         return {"state": "unknown"}
+
+    if last_sent is not None:
+        sent = last_sent.astimezone()       # a time without a zone is server time
+        # A sweep that failed part way also sent some, moments after it began.
+        # That is no proof of recovery; one from a later day is.
+        recovered = sent.date() > started.astimezone().date()
+        if sent > started and (recovered or run.get("status") != "error"):
+            started, run = sent, {"status": "ok"}
 
     # Staleness first: if it failed and then stopped, stopping is the news.
     state = "ok"
@@ -595,6 +797,20 @@ def sweep_health(run: Optional[dict], now: datetime) -> dict[str, Any]:
         "days": (today - ran_on).days,
         "error": error if error.isidentifier() else "",
     }
+
+
+def last_reminder_line(sweep: Optional[dict]) -> str:
+    """`Reminders last went out on 30 Aug 2026 at 07:00 (2 sent).`, or ''.
+
+    About reminders, not sweeps: a sweep with nothing due sends nothing, and
+    leaves no trace here.
+    """
+    sent_at = (sweep or {}).get("last_sent")
+    if not isinstance(sent_at, datetime):
+        return ""
+    # Server time, like the notice, so the two never name different days.
+    stamp = sent_at.astimezone().strftime("%d %b %Y at %H:%M")
+    return f"Reminders last went out on {stamp} ({int(sweep.get('sent') or 0)} sent)."
 
 
 # ── digest recipients ────────────────────────────────────────────────────
