@@ -312,6 +312,99 @@ td > .doc:focus-visible { outline-offset: -3px; }
 
 /* ── command palette ──────────────────────────────────────────────────── */
 
+.searchbtn {
+  display: flex; align-items: center; gap: .7rem; flex: none;
+  min-height: var(--control); padding: 0 .6rem 0 .65rem;
+  border: 1px solid var(--line-control); border-radius: var(--r-md);
+  background: var(--surface); color: var(--text-muted);
+  font-size: var(--fs-md); text-align: left; cursor: pointer;
+}
+.searchbtn:active { background: var(--surface-press); }
+.searchbtn kbd { margin-left: auto; font-family: inherit; font-size: var(--fs-xs); color: var(--text-muted); }
+
+/* No transition anywhere in here: it is opened many times a day. */
+.palette {
+  position: fixed; inset: 0; z-index: 50; margin: min(14dvh, 8rem) auto auto;
+  width: min(36rem, calc(100vw - 2rem)); max-width: none; max-height: min(31.5rem, 76dvh);
+  padding: 0; border: 0; border-radius: var(--r-lg); overflow: hidden;
+  background: var(--surface-raised); color: var(--text); box-shadow: var(--elev-3);
+}
+.palette[open] { display: flex; flex-direction: column; }
+.palette::backdrop { background: var(--scrim-color); }
+
+.palette-head {
+  display: flex; align-items: center; gap: var(--sp-3); flex: none;
+  padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-5); border-bottom: 1px solid var(--line);
+}
+.palette-head > .icon { color: var(--text-muted); }
+.palette-input {
+  flex: 1; min-width: 0; height: 2.5rem; padding: 0; border: 0; outline: none;
+  background: none; color: var(--text); font-size: var(--fs-lg); letter-spacing: var(--tr-lg);
+}
+.palette-input::placeholder { color: var(--text-faint); opacity: 1; }
+
+.palette-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--sp-2) var(--sp-2); scroll-padding: var(--sp-2); }
+.palette-heading {
+  padding: var(--sp-3) var(--sp-3) var(--sp-1);
+  font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-xs); letter-spacing: var(--tr-xs); color: var(--text-muted);
+}
+.palette-row {
+  display: flex; align-items: center; gap: var(--sp-3);
+  min-height: 2.75rem; padding: .3rem var(--sp-3); border-radius: var(--r-md);
+  color: var(--text); text-decoration: none; cursor: pointer;
+}
+.palette-row > .icon { color: var(--text-muted); }
+.palette-row[aria-selected="true"] { background: var(--accent-soft); }
+.palette-row[aria-selected="true"] > .icon { color: var(--accent); }
+.palette-title, .palette-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-title { font-weight: 550; }
+.palette-sub { flex: 1 1 4rem; font-size: var(--fs-sm); color: var(--text-muted); }
+/* Wide: one line, with the plates in a column at the end. */
+.palette-meta { display: contents; }
+.palette-row > .badge { order: 1; }
+.palette-row .plate { order: 2; }
+/* The browser's own highlight is yellow, which here means "due soon". */
+.palette mark { background: none; color: var(--accent); font-weight: 700; }
+.palette .plate mark { color: var(--plate-blue); }
+
+.palette-note { display: grid; justify-items: center; gap: var(--sp-3); padding: var(--sp-10) var(--sp-6); text-align: center; color: var(--text-muted); overflow-wrap: anywhere; }
+.palette-note p { margin: 0; max-width: 100%; }
+
+.palette-keys {
+  display: flex; gap: var(--sp-4); flex: none; margin: 0; padding: var(--sp-2) var(--sp-5);
+  border-top: 1px solid var(--line); font-size: var(--fs-xs); line-height: 1.5rem; color: var(--text-muted);
+}
+.palette-keys kbd {
+  display: inline-block; min-width: 1.35rem; margin-right: .2rem; padding: 0 .3rem;
+  border-radius: 4px; background: var(--surface-sunk); font-family: inherit; line-height: 1.35rem; text-align: center;
+}
+@media (pointer: coarse) { .palette-keys { display: none; } }
+
+@media (max-width: 640px) {
+  .palette {
+    margin: calc(var(--sp-2) + env(safe-area-inset-top) + var(--shift, 0px)) auto auto;
+    width: calc(100vw - 1rem);
+    /* --room is what an on-screen keyboard leaves; palette.js measures it. */
+    max-height: calc(var(--room, 100dvh) - 1rem - env(safe-area-inset-top));
+  }
+  .palette-head { padding-left: var(--sp-4); }
+  .palette-keys { display: none; }
+  /* Two lines: name, then plate and owner, as on the other pages. */
+  .palette-row:has(.plate) { display: grid; grid-template: "icon title badge" "icon meta badge" / auto minmax(0, 1fr) auto; gap: .2rem var(--sp-3); padding-block: .5rem; }
+  .palette-row:has(.plate) > .icon { grid-area: icon; }
+  .palette-meta { grid-area: meta; display: flex; align-items: center; gap: .55rem; min-width: 0; }
+  .palette-row > .badge { grid-area: badge; }
+  .palette-row .plate { order: 0; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .searchbtn:hover:not(:active) { background: var(--surface-hover); border-color: var(--text-muted); color: var(--text); }
+}
+@media (prefers-contrast: more) { .palette { border: 1px solid var(--text); } }
+@media (forced-colors: active) {
+  .palette { border: 1px solid; }
+  .palette-row[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+
 /* ── narrow ───────────────────────────────────────────────────────────── */
 
 @media (max-width: 1100px) {

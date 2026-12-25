@@ -47,7 +47,7 @@ def load_fleet(today: date, include_archived: bool = False) -> list[dict]:
     )
 
 
-def _nav_for(user: dict) -> tuple[tuple[str, str, str], ...]:
+def nav_for(user: dict) -> tuple[tuple[str, str, str], ...]:
     return NAV + ADMIN_NAV if user.get("role") == "admin" else NAV
 
 
@@ -66,7 +66,7 @@ def page(request: Request, name: str, active: str, *, user: dict, **context):
     return templates.TemplateResponse(request, name, {
         "active": active,
         "user": user,
-        "nav": _nav_for(user),
+        "nav": nav_for(user),
         "pending_badge": _pending_badge(user),
         "today_text": service.format_long_date(today()),
         # Every dialog posts this, so an action lands back where it started.

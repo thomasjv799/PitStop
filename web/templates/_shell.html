@@ -12,7 +12,7 @@
   <header class="sidebar">
     <a class="brand" href="/">{{ mark(24) }}PitStop</a>
 
-    {# SLOT search button, wide screens. Opens what _palette.html defines. #}
+    <button class="searchbtn" type="button" data-palette-open aria-haspopup="dialog">{{ icon("search", 18) }}Search<kbd data-palette-hint aria-hidden="true"></kbd></button>
 
     <nav class="mainnav" aria-label="Main navigation">
       {% for key, href, label in nav %}
@@ -52,7 +52,7 @@
     <header class="topbar">
       <a class="brand" href="/">{{ mark(22) }}PitStop</a>
       <div class="topbar-actions">
-        {# SLOT search button, phones: an .iconbtn before the account button. #}
+        <button class="iconbtn" type="button" data-palette-open aria-label="Search" aria-haspopup="dialog">{{ icon("search", 22) }}</button>
         <button class="iconbtn" type="button" data-dialog-open="account-dialog" aria-label="Account and theme" aria-haspopup="dialog">{{ icon("user", 22) }}</button>
       </div>
     </header>
