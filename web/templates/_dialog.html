@@ -18,8 +18,16 @@
         <label for="dlg-date">New expiry date</label>
         <input class="input" type="date" id="dlg-date" name="new_date" required>
       </div>
-      {# SLOT optional cost: a .field with an input named "cost" goes here, inside
-         the renew form, so it is posted with the new date. #}
+      {# The pattern is looser than the server's check. It is here because a
+         mistake caught by the server closes this dialog and loses the date. #}
+      <div class="field">
+        <label for="dlg-cost">What did it cost? <span class="optional">(optional)</span></label>
+        <input class="input" type="text" id="dlg-cost" name="cost" inputmode="decimal"
+               autocomplete="off" placeholder="₹12,500" aria-describedby="dlg-cost-hint"
+               pattern="\s*₹?[0-9, ]+(\.[0-9]{1,2})?\s*"
+               title="An amount in rupees, such as 12,500 or 12,500.50">
+        <span class="hint" id="dlg-cost-hint">Added to Costs as paid today.</span>
+      </div>
       <div class="dialog-actions">
         <button class="btn btn-primary" type="submit">Renew</button>
       </div>

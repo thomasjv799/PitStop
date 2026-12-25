@@ -164,6 +164,114 @@ def test_a_new_account_waits_for_approval(execute):
     assert execute("DELETE FROM web_users WHERE subject = 'test|new'") == 1
 
 
+# ── what renewals cost ───────────────────────────────────────────────────
+
+
+@pytest.fixture
+def web():
+    """The real app on the real database, signed in as the dev administrator."""
+    from fastapi.testclient import TestClient
+    from web.app import app
+    client = TestClient(app)
+    client.post("/login")
+    return client
+
+
+@pytest.fixture
+def spare():
+    """A vehicle of our own, so renewing it disturbs none of the demo rows."""
+    from db import client
+    client.delete_vehicle("XX00ZZ7777")
+    yield client.create_vehicle({"registration_number": "XX00ZZ7777", "nickname": "Spare"})
+    client.delete_vehicle("XX00ZZ7777")
+
+
+@pytest.fixture
+def no_costs_table(database, execute):
+    execute("DROP TABLE vehicle_costs")
+    yield
+    migrate.apply_all(os.environ["DATABASE_URI"])
+    with database, database.cursor() as cur:
+        seed_demo.seed_costs(cur, date.today())
+
+
+def _add(web, vehicle, **form):
+    return web.post("/costs", follow_redirects=False, data={
+        "vehicle_id": vehicle["id"], "field": "pucc_valid_until", "amount": "12,500.50",
+        "paid_on": "2024-02-29", "note": "Counter 4", **form})
+
+
+def _renew(web, cost):
+    return web.post("/vehicles/XX00ZZ7777/renew", data={
+        "field": "pucc_valid_until", "new_date": "2031-05-06", "cost": cost, "back": "/fleet"})
+
+
+def test_the_demo_costs_cover_two_years_and_an_archived_vehicle():
+    from db.client import list_vehicle_costs
+    rows = list_vehicle_costs()
+    assert len({r["paid_on"].year for r in rows}) >= 2
+    assert max(r["paid_on"] for r in rows) <= date.today()
+    assert "XX00AH8008" in _regs(rows)
+    assert [r["paid_on"] for r in rows] == sorted((r["paid_on"] for r in rows), reverse=True)
+
+
+def test_a_cost_is_added_listed_and_removed_through_the_page(web, spare, execute):
+    r = _add(web, spare)
+    assert r.headers["location"].startswith("/costs?year=2024&notice=")
+    page = web.get("/costs?year=2024").text
+    assert "₹12,500.50" in page and "Counter 4" in page and "Spare" in page
+    (cost_id, by), = execute("SELECT id, created_by FROM vehicle_costs WHERE vehicle_id = %s", (spare["id"],))
+    assert by.startswith("web:")
+    assert "Cost deleted." in web.post(f"/costs/{cost_id}/delete", data={"back": "/costs"}).text
+    assert "There is no such cost" in web.post(f"/costs/{cost_id}/delete", data={"back": "/costs"}).text
+
+
+def test_archiving_keeps_a_vehicles_costs_and_deleting_it_removes_them(web, spare, execute):
+    from db import client
+    _add(web, spare)
+    client.set_vehicle_archived("XX00ZZ7777", True)
+    assert "₹12,500.50" in web.get("/costs?year=2024").text
+    client.delete_vehicle("XX00ZZ7777")
+    assert execute("SELECT count(*) FROM vehicle_costs WHERE vehicle_id = %s", (spare["id"],)) == [(0,)]
+
+
+@pytest.mark.parametrize("column, value", [
+    ("amount", "-1"), ("amount", "NaN"), ("expiry_field", "owner_name")])
+def test_the_table_refuses_what_the_form_should_have(database, vehicle_id, column, value):
+    row = {"expiry_field": "pucc_valid_until", "amount": "1", column: value}
+    with pytest.raises(psycopg2.errors.CheckViolation), database, database.cursor() as cur:
+        cur.execute("""INSERT INTO vehicle_costs (vehicle_id, expiry_field, amount, paid_on)
+                       VALUES (%s, %s, %s, '2024-01-01')""",
+                    (vehicle_id, row["expiry_field"], row["amount"]))
+
+
+def test_a_renewal_records_what_it_cost(web, spare, execute):
+    assert "₹1,250 added to costs." in _renew(web, "₹1,250").text
+    assert execute("SELECT amount::text, expiry_field FROM vehicle_costs WHERE vehicle_id = %s",
+                   (spare["id"],)) == [("1250.00", "pucc_valid_until")]
+
+
+def test_a_missing_costs_table_never_poisons_the_pool(no_costs_table):
+    from db import client
+    for _ in range(12):             # more than the pool holds
+        with pytest.raises(client.CostsTableMissing):
+            client.list_vehicle_costs()
+    assert client.get_vehicle("XX00AA1001")
+
+
+def test_without_the_table_the_page_explains_and_renewals_still_work(spare, no_costs_table, web):
+    from db import client
+    page = web.get("/costs")
+    assert page.status_code == 200
+    assert "010_vehicle_costs.sql" in page.text
+    body = _renew(web, "1250").text
+    assert client.get_vehicle("XX00ZZ7777")["pucc_valid_until"] == date(2031, 5, 6)
+    assert "now expires 06 May 2031" in body
+    assert "The cost of ₹1,250 was not saved" in body and "added to costs" not in body
+    location = _add(web, spare).headers["location"]
+    assert "That cost was not saved." in web.get(location).text
+
+
 # ── chat memory ──────────────────────────────────────────────────────────
 
 
