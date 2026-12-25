@@ -18,6 +18,7 @@
       <a class="seg-opt" href="/fleet?scope=attention" {% if scope == 'attention' %}aria-current="page"{% endif %}>Needs attention</a>
       <a class="seg-opt" href="/fleet?scope=archived" {% if scope == 'archived' %}aria-current="page"{% endif %}>Archived</a>
     </nav>
+    {% if rows %}<a class="btn" href="/fleet.csv?scope={{ scope }}">{{ icon("download", 17) }}Download CSV</a>{% endif %}
     <a class="btn btn-primary" href="/vehicles/new">
       {{ icon("plus", 17) }}Add vehicle
     </a>

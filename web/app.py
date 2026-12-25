@@ -19,7 +19,7 @@ import psycopg2
 
 from db import client as db
 from utils import email_digest, redact
-from web import auth, service, sso_mock
+from web import auth, exports, service, sso_mock
 from web.config import (
     DOCUMENTS, LONG_LABELS, TIMELINE_FUTURE, TIMELINE_PAST, settings,
 )
@@ -46,6 +46,7 @@ app.add_middleware(
 )
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 app.include_router(sso_mock.router)
+app.include_router(exports.router)
 
 
 def _plain_page(title: str, body: str) -> HTMLResponse:

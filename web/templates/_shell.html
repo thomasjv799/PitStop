@@ -26,6 +26,7 @@
       <div class="account">
         <div class="who"><b class="truncate">{{ user.name or user.sub }}</b>
           <span>{{ 'Dev mode' if user.mode == 'dev' else 'Admin' if user.role == 'admin' else 'Member' }}</span></div>
+        <a class="iconbtn" href="/calendar" title="Calendar link" aria-label="Calendar link">{{ icon("calendar") }}</a>
         <form method="post" action="/logout">
           <button class="iconbtn" type="submit" title="Sign out" aria-label="Sign out">{{ icon("signout") }}</button>
         </form>
@@ -80,6 +81,7 @@
   </div>
   <div class="dialog-body account-sheet">
     <div class="field"><span class="label">Theme</span>{{ themecontrol(labels=true) }}</div>
+    <a class="btn btn-block" href="/calendar">{{ icon("calendar", 18) }}Calendar link</a>
     <form method="post" action="/logout">
       <button class="btn btn-block" type="submit">{{ icon("signout", 18) }}Sign out</button>
     </form>

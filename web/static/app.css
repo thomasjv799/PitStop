@@ -117,6 +117,7 @@
 
 /* The account sheet: theme and sign out, on a phone. */
 .account-sheet { display: grid; gap: var(--sp-5); }
+.account-sheet > .btn { margin-bottom: calc(-1 * var(--sp-2)); }
 
 /* ── page head ────────────────────────────────────────────────────────── */
 
@@ -290,6 +291,24 @@ td > .doc:focus-visible { outline-offset: -3px; }
 /* ── costs ────────────────────────────────────────────────────────────── */
 
 /* ── calendar ─────────────────────────────────────────────────────────── */
+
+.copyrow { display: flex; gap: var(--sp-2); }
+.copyrow .input { flex: 1; font-family: var(--font-mono); font-size: var(--fs-sm); text-overflow: ellipsis; }
+.linknote { display: flex; gap: .5rem; margin: var(--sp-3) 0 0; font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.linknote .icon { margin-top: .05rem; color: var(--text-muted); }
+.steps { margin: 0; padding-left: 1.25rem; font-size: var(--fs-md); }
+.steps li + li { margin-top: var(--sp-1); }
+.steps li::marker { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.calendar .sub:last-child { margin-bottom: 0; }
+.calendar .sub + .sub, .steps + .sub { margin-top: var(--sp-3); }
+.calendar .sub:has(+ .sub) { margin-bottom: 0; }
+/* iOS zooms in on a focused field under 16px, and Copy may focus this one. */
+@media (pointer: coarse) { .copyrow .input { font-size: 1rem; } }
+@media (max-width: 640px) {
+  .copyrow { flex-direction: column; }
+  .copyrow .input { flex: none; }
+  .calendar .btn { width: 100%; }
+}
 
 /* ── command palette ──────────────────────────────────────────────────── */
 
