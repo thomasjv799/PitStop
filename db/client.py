@@ -1,10 +1,10 @@
 import atexit
 import logging
-import os
 import re
 import threading
 from contextlib import contextmanager
 from datetime import date
+from decimal import Decimal
 from typing import Optional
 
 import psycopg2
@@ -61,6 +61,11 @@ _ORDER_BY_NEAREST = """ORDER BY LEAST(
 class DatabaseUnavailable(RuntimeError):
     """The database cannot be reached, and it is a configuration problem
     rather than a bug — an unset DSN, or a host nothing can route to."""
+
+
+class CostsTableMissing(RuntimeError):
+    """db/migrations/010_vehicle_costs.sql has not been applied yet. Ordinary
+    for a while after a deploy, because code ships before its migration."""
 
 
 _POOL = None
@@ -148,6 +153,13 @@ def _conn():
     try:
         with conn:
             yield conn
+    except psycopg2.InterfaceError as exc:
+        # The server or a pooler hung up. Rolling back a closed connection
+        # raises this and hides the OperationalError that every caller
+        # already handles as "the database is unavailable".
+        if conn.closed:
+            raise psycopg2.OperationalError("the database connection was lost") from exc
+        raise
     finally:
         pool.putconn(conn)
 
@@ -167,17 +179,17 @@ def get_vehicles_filtered(
         sql = f"""
             SELECT {_VEHICLE_COLS} FROM vehicles
             WHERE {_NOT_ARCHIVED} AND (
-                insurance_valid_until BETWEEN CURRENT_DATE
-                    AND CURRENT_DATE + %(days)s * INTERVAL '1 day'
-                OR pucc_valid_until BETWEEN CURRENT_DATE
-                    AND CURRENT_DATE + %(days)s * INTERVAL '1 day'
-                OR fitness_valid_until BETWEEN CURRENT_DATE
-                    AND CURRENT_DATE + %(days)s * INTERVAL '1 day'
-                OR mv_tax_valid_until BETWEEN CURRENT_DATE
-                    AND CURRENT_DATE + %(days)s * INTERVAL '1 day'
+                insurance_valid_until BETWEEN (now() AT TIME ZONE 'Asia/Kolkata')::date
+                    AND (now() AT TIME ZONE 'Asia/Kolkata')::date + %(days)s * INTERVAL '1 day'
+                OR pucc_valid_until BETWEEN (now() AT TIME ZONE 'Asia/Kolkata')::date
+                    AND (now() AT TIME ZONE 'Asia/Kolkata')::date + %(days)s * INTERVAL '1 day'
+                OR fitness_valid_until BETWEEN (now() AT TIME ZONE 'Asia/Kolkata')::date
+                    AND (now() AT TIME ZONE 'Asia/Kolkata')::date + %(days)s * INTERVAL '1 day'
+                OR mv_tax_valid_until BETWEEN (now() AT TIME ZONE 'Asia/Kolkata')::date
+                    AND (now() AT TIME ZONE 'Asia/Kolkata')::date + %(days)s * INTERVAL '1 day'
                 OR (permit_valid_until IS NOT NULL
-                    AND permit_valid_until BETWEEN CURRENT_DATE
-                        AND CURRENT_DATE + %(days)s * INTERVAL '1 day'))
+                    AND permit_valid_until BETWEEN (now() AT TIME ZONE 'Asia/Kolkata')::date
+                        AND (now() AT TIME ZONE 'Asia/Kolkata')::date + %(days)s * INTERVAL '1 day'))
             {_ORDER_BY_NEAREST}
         """
         params = {"days": days}
@@ -185,11 +197,11 @@ def get_vehicles_filtered(
         sql = f"""
             SELECT {_VEHICLE_COLS} FROM vehicles
             WHERE {_NOT_ARCHIVED} AND (
-                insurance_valid_until < CURRENT_DATE
-                OR pucc_valid_until < CURRENT_DATE
-                OR fitness_valid_until < CURRENT_DATE
-                OR mv_tax_valid_until < CURRENT_DATE
-                OR (permit_valid_until IS NOT NULL AND permit_valid_until < CURRENT_DATE))
+                insurance_valid_until < (now() AT TIME ZONE 'Asia/Kolkata')::date
+                OR pucc_valid_until < (now() AT TIME ZONE 'Asia/Kolkata')::date
+                OR fitness_valid_until < (now() AT TIME ZONE 'Asia/Kolkata')::date
+                OR mv_tax_valid_until < (now() AT TIME ZONE 'Asia/Kolkata')::date
+                OR (permit_valid_until IS NOT NULL AND permit_valid_until < (now() AT TIME ZONE 'Asia/Kolkata')::date))
             {_ORDER_BY_NEAREST}
         """
         params = {}
@@ -291,7 +303,7 @@ def is_snoozed(vehicle_id: int, expiry_field: str) -> bool:
         SELECT 1 FROM reminder_snooze
         WHERE vehicle_id = %(vid)s
           AND expiry_field = %(field)s
-          AND (snoozed_until IS NULL OR snoozed_until >= CURRENT_DATE)
+          AND (snoozed_until IS NULL OR snoozed_until >= (now() AT TIME ZONE 'Asia/Kolkata')::date)
     """
     with _conn() as conn:
         with conn.cursor() as cur:
@@ -427,7 +439,7 @@ def get_active_snoozes() -> list[dict]:
     sql = """
         SELECT vehicle_id, expiry_field, snoozed_until, reason, created_by, created_at
         FROM reminder_snooze
-        WHERE snoozed_until IS NULL OR snoozed_until >= CURRENT_DATE
+        WHERE snoozed_until IS NULL OR snoozed_until >= (now() AT TIME ZONE 'Asia/Kolkata')::date
     """
     with _conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -444,7 +456,8 @@ def get_reminder_counts() -> list[dict]:
     """
     sql = """
         SELECT vehicle_id, expiry_field, expiry_date,
-               COUNT(*) AS sent, MAX(sent_at) AS last_sent
+               COUNT(*) AS sent, array_agg(trigger_offset) AS offsets,
+               MAX(sent_at) AS last_sent
         FROM reminder_log
         GROUP BY vehicle_id, expiry_field, expiry_date
     """
@@ -468,6 +481,30 @@ def get_last_sweep() -> Optional[dict]:
             cur.execute(sql)
             row = cur.fetchone()
             return dict(row) if row else None
+
+
+def get_last_sweep_run() -> Optional[dict]:
+    """The newest recorded run of the reminder sweep, or None if there is none.
+
+    `{"status": "unknown"}` when the history cannot be read. `ops.job_runs` is
+    shared and optional, so a missing table or a role without access to it is
+    ordinary, and must not be mistaken for a sweep that failed.
+    """
+    sql = """
+        SELECT started_at, status, error_text
+        FROM ops.job_runs
+        WHERE job_name = 'pitstop.reminder_sweep'
+        ORDER BY started_at DESC
+        LIMIT 1
+    """
+    try:
+        with _conn() as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(sql)
+            row = cur.fetchone()
+            return dict(row) if row else None
+    except psycopg2.ProgrammingError as exc:    # no schema, table or permission
+        logger.info("sweep history is not readable (%s)", type(exc).__name__)
+        return {"status": "unknown"}
 
 
 def get_vehicle(registration_number: str, include_archived: bool = True) -> Optional[dict]:
@@ -511,8 +548,8 @@ def set_vehicle_archived(registration_number: str, archived: bool) -> bool:
 
 
 def delete_vehicle(registration_number: str) -> bool:
-    """Permanently remove a vehicle. reminder_log and reminder_snooze cascade
-    (see db/migrations/004_vehicle_archive_and_delete.sql) — there is no undo."""
+    """Permanently remove a vehicle. reminder_log, reminder_snooze and
+    vehicle_costs cascade (see db/migrations/004 and 010) — there is no undo."""
     with _conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -641,17 +678,22 @@ def set_web_user_role(subject: str, role: str) -> bool:
             return cur.rowcount > 0
 
 
-def count_web_admins(exclude_subject: Optional[str] = None) -> int:
+def count_web_admins(exclude_subject: Optional[str] = None,
+                     exclude_prefix: Optional[str] = None) -> int:
     """How many approved admins there are — used to refuse the change that
-    would leave the app with nobody able to approve anyone."""
+    would leave the app with nobody able to approve anyone.
+
+    `exclude_prefix` leaves out accounts that cannot sign in, such as the
+    dummy provider's when a real one is in use."""
     sql = """
         SELECT COUNT(*) FROM web_users
         WHERE role = 'admin' AND approved_at IS NOT NULL
           AND (%(skip)s IS NULL OR subject <> %(skip)s)
+          AND (%(prefix)s::text IS NULL OR NOT starts_with(subject, %(prefix)s))
     """
     with _conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, {"skip": exclude_subject})
+            cur.execute(sql, {"skip": exclude_subject, "prefix": exclude_prefix})
             return int(cur.fetchone()[0])
 
 
@@ -803,3 +845,54 @@ def delete_notification_recipient(recipient_id: int) -> bool:
                 {"id": recipient_id},
             )
             return cur.rowcount > 0
+
+
+# ── what renewals cost (see 010_vehicle_costs.sql) ───────────────────────
+
+
+@contextmanager
+def _costs_cursor():
+    """A cursor for vehicle_costs. The error is translated outside `_conn`, so
+    the failed transaction is rolled back before the connection is pooled."""
+    try:
+        with _conn() as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+            yield cur
+    except psycopg2.errors.UndefinedTable as exc:
+        raise CostsTableMissing("the vehicle_costs table does not exist") from exc
+
+
+def list_vehicle_costs() -> list[dict]:
+    """Every cost, newest first. Archived vehicles are included on purpose:
+    the money was still spent."""
+    with _costs_cursor() as cur:
+        cur.execute("""
+            SELECT c.id, c.vehicle_id, c.expiry_field, c.amount, c.paid_on, c.note,
+                   c.created_by, c.created_at,
+                   v.registration_number, v.nickname, v.status
+            FROM vehicle_costs c JOIN vehicles v ON v.id = c.vehicle_id
+            ORDER BY c.paid_on DESC, c.id DESC
+        """)
+        return [dict(r) for r in cur.fetchall()]
+
+
+def add_vehicle_cost(
+    vehicle_id: int, expiry_field: str, amount: Decimal, paid_on: date,
+    note: str, created_by: str,
+) -> int:
+    """Record a cost and return its id. Raises ForeignKeyViolation if the
+    vehicle has gone."""
+    with _costs_cursor() as cur:
+        cur.execute("""
+            INSERT INTO vehicle_costs
+                (vehicle_id, expiry_field, amount, paid_on, note, created_by)
+            VALUES (%(vid)s, %(field)s, %(amount)s, %(paid)s, %(note)s, %(by)s)
+            RETURNING id
+        """, {"vid": vehicle_id, "field": expiry_field, "amount": amount,
+              "paid": paid_on, "note": note or None, "by": created_by})
+        return cur.fetchone()["id"]
+
+
+def delete_vehicle_cost(cost_id: int) -> bool:
+    with _costs_cursor() as cur:
+        cur.execute("DELETE FROM vehicle_costs WHERE id = %(id)s", {"id": cost_id})
+        return cur.rowcount > 0

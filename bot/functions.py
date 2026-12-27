@@ -142,7 +142,9 @@ def _snooze_reminder(args: dict, user_id: str) -> str:
 
     if mode == "unsnooze":
         removed = db.unsnooze_reminder(vid, field)
-        return f"Snooze cleared for {label} on {reg}." if removed else f"No active snooze for {label} on {reg}."
+        if removed:
+            return f"Snooze cleared for {label} on {reg}."
+        return f"No active snooze for {label} on {reg}."
 
     until = None
     if mode == "snooze_days":

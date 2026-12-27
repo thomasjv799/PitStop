@@ -1,8 +1,16 @@
-.env
+# .env.* as well as .env, in any directory: .env.vercel holds real credentials,
+# and anything the Dockerfile copies is baked into an image layer for good.
+**/.env
+**/.env.*
 .git
 .github
-__pycache__
-*.pyc
+.serena
+.venv
+venv
+**/__pycache__
+**/*.pyc
+**/.DS_Store
 .pytest_cache
 docs
+infra
 tests

@@ -1,0 +1,30 @@
+{% from "_icons.html" import icon %}
+{# The command palette: Cmd or Ctrl+K, or any [data-palette-open] button.
+   Its own <dialog>, not .dialog, because it never animates and is never a
+   bottom sheet. palette.js fills it. #}
+<dialog class="palette" id="palette" aria-label="Search" data-account="{{ account_key(user) }}">
+  <div class="palette-head">
+    {{ icon("search", 20) }}
+    <input class="palette-input" id="palette-input" type="text" role="combobox" aria-label="Search vehicles, pages and actions"
+           aria-autocomplete="list" aria-expanded="false" aria-controls="palette-list"
+           placeholder="Vehicle, page or action" autocomplete="off" autocorrect="off" autocapitalize="off"
+           spellcheck="false" enterkeyhint="go">
+    <button class="iconbtn" type="button" data-palette-close aria-label="Close search">{{ icon("x") }}</button>
+  </div>
+  <div class="palette-list" id="palette-list" role="listbox" aria-label="Results"></div>
+  <div class="palette-note" data-palette-note hidden>
+    <p data-palette-message></p>
+    <button class="btn btn-sm" type="button" data-palette-retry hidden>Try again</button>
+    <a class="btn btn-sm" href="/" data-palette-signin hidden>Go to sign-in</a>
+  </div>
+  <p class="sr-only" role="status" data-palette-status></p>
+  <p class="palette-keys" aria-hidden="true">
+    <span><kbd>↑</kbd><kbd>↓</kbd> Move</span><span><kbd>↵</kbd> Open</span><span><kbd data-palette-mod>Ctrl</kbd><kbd>↵</kbd> New tab</span><span><kbd>Esc</kbd> Close</span>
+  </p>
+  <template data-palette-icons>
+    {%- for name in ("dashboard", "fleet", "timeline", "costs", "users", "plus", "calendar", "download", "sun", "moon", "system") -%}
+    <i data-name="{{ name }}">{{ icon(name, 20) }}</i>
+    {%- endfor -%}
+  </template>
+</dialog>
+<script src="{{ url_for('static', path='palette.js') }}" defer></script>

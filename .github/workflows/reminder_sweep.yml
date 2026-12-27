@@ -5,6 +5,11 @@ on:
     # Run daily at 7:00 AM IST (01:30 UTC)
     - cron: "30 1 * * *"
   workflow_dispatch:  # allow manual trigger
+    inputs:
+      dry_run:
+        description: "Rehearsal: list what would be sent, send and record nothing"
+        type: boolean
+        default: true
 
 jobs:
   sweep:
@@ -39,13 +44,15 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           EMAIL_FROM: ${{ vars.EMAIL_FROM }}
           EMAIL_TO: ${{ vars.EMAIL_TO }}
+          # Blank on a scheduled run, which reads as off.
+          SWEEP_DRY_RUN: ${{ inputs.dry_run }}
         run: python -m cron.reminder_sweep
 
       # The sweep going quiet is invisible by design — no reminders is
       # indistinguishable from nothing being due. It had in fact been dead
       # since the self-hosted runner's disk failed. Say so out loud.
       - name: Report failure to Discord
-        if: failure()
+        if: failure() && !inputs.dry_run
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}

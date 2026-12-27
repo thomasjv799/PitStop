@@ -1,17 +1,227 @@
 {% extends "_shell.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import plate %}
 {% block title %}Costs · PitStop{% endblock %}
+
+{% macro addbutton() -%}
+<button class="btn btn-primary" type="button" data-dialog-open="cost-dialog" aria-haspopup="dialog">{{ icon("plus", 18) }}Add cost</button>
+{%- endmacro %}
+
+{% macro invalid(name) -%}
+{% if errors.get(name) %}aria-invalid="true" aria-describedby="ce-{{ name }}"{% endif %}
+{%- endmacro %}
+
+{% macro problem(name) -%}
+{% if errors.get(name) %}<span class="field-error" id="ce-{{ name }}">{{ icon("warning", 16) }}<span>{{ errors[name] }}</span></span>{% endif %}
+{%- endmacro %}
 
 {% block main %}
 <div class="pagehead">
-  <div><h1>Costs</h1><div class="sub">Premiums, tax and renewal spend</div></div>
+  <div><h1>Costs</h1><div class="sub">What each renewal cost, by the date it was paid</div></div>
+  {% if not missing and c.any %}
+  <div class="headactions">
+    {% if c.years | length > 1 %}
+    <nav class="seg costs-years" aria-label="Year">
+      {% for y in c.years %}<a class="seg-opt" href="/costs?year={{ y }}"{% if y == c.year %} aria-current="page"{% endif %}>{{ y }}</a>{% endfor %}
+    </nav>
+    {% endif %}
+    {{ addbutton() }}
+  </div>
+  {% endif %}
 </div>
 
-<div class="card empty">
-  <h2>Not built yet</h2>
+{% if missing %}
+<div class="card empty costs-setup">
+  {{ icon("rupee", 28) }}
+  <h2>Costs are not set up yet</h2>
   <p>
-    This page will track what each renewal costs — insurance premium, MV tax,
-    permit and PUCC fees — per vehicle and per year.
+    Migration 010, which adds the database table they are kept in, has not been
+    applied. Everything else works, and renewals are saved as usual.
   </p>
-  <p class="muted" style="margin-top:10px">Nothing here reads the database.</p>
+  {% if user.role == 'admin' %}
+  <p>
+    To apply it, run this from a copy of the repository, with
+    <code>DATABASE_URI</code> set to this app's database:
+  </p>
+  <pre class="costs-command" tabindex="0" aria-label="Command">psql "$DATABASE_URI" -f db/migrations/010_vehicle_costs.sql</pre>
+  <p>It only adds the one table. Then reload this page.</p>
+  {% else %}
+  <p>Ask an administrator to apply it. This page shows them how.</p>
+  {% endif %}
 </div>
+
+{% elif not vehicles %}
+<div class="card empty">
+  {{ icon("rupee", 28) }}
+  <h2>No costs yet</h2>
+  <p>A cost belongs to a vehicle, so add a vehicle first.</p>
+  <a class="btn btn-primary" href="/vehicles/new">{{ icon("plus", 18) }}Add vehicle</a>
+</div>
+
+{% elif not c.any %}
+<div class="card empty">
+  {{ icon("rupee", 28) }}
+  <h2>No costs yet</h2>
+  <p>
+    Add something you have already paid, or fill in the cost the next time you
+    renew a document. Totals appear here.
+  </p>
+  {{ addbutton() }}
+</div>
+
+{% elif not c.entries %}
+<div class="card empty">
+  {{ icon("rupee", 28) }}
+  <h2>Nothing paid in {{ c.year }} yet</h2>
+  <p>Add a cost, or choose an earlier year above.</p>
+</div>
+
+{% else %}
+<section class="card costs-sum">
+  <div class="costs-total">
+    <h2>Paid in {{ c.year }}</h2>
+    <b>{{ c.total_text }}</b>
+    {% if c.comparison %}<p>{{ c.comparison }}</p>{% endif %}
+  </div>
+  <div class="costs-months">
+    <ol class="monthbars" aria-label="Paid each month of {{ c.year }}">
+      {% for m in c.months %}
+      <li>
+        <span class="m-label">{{ m.label }}</span>
+        <span class="m-bar" style="--v:{{ m.share }}"></span>
+        <span class="m-value">{{ m.total_text }}{% if not m.rows %}<span class="sr-only">nothing</span>{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ol>
+  </div>
+</section>
+
+<div class="costs-split">
+  <section class="card">
+    <div class="card-head"><h2>By document</h2></div>
+    <ul class="costbars">
+      {% for g in c.documents %}
+      <li>
+        <div class="cb-top"><span class="cb-name">{{ g.rows[0].label }}</span><span class="cb-value">{{ g.total_text }}</span></div>
+        {% if loop.length > 1 %}<span class="cb-bar" style="--v:{{ g.share }}"></span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>By vehicle</h2></div>
+    <ul class="costbars">
+      {% for g in c.vehicles %}{% set v = g.rows[0] %}
+      <li>
+        <div class="cb-top">
+          <span class="cb-name">{{ g.name }}{% if v.archived %}<span class="badge badge-mute">archived</span>{% endif %}</span>
+          <span class="cb-value">{{ g.total_text }}</span>
+        </div>
+        {% if loop.length > 1 %}<span class="cb-bar" style="--v:{{ g.share }}"></span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+
+<section class="card list">
+  <div class="card-head">
+    <h2>Entries</h2>
+    <span class="sub">{{ c.entries | length }} in {{ c.year }}, newest first</span>
+  </div>
+  {% for e in c.entries %}
+  <div class="list-row costrow">
+    <span class="cr-date">{{ e.paid_text }}</span>
+    <div class="list-main">
+      <a class="list-title" href="/vehicles/{{ e.registration_number | urlencode }}">{{ e.name }}</a>
+      <div class="list-sub">{{ e.label }}{% if e.note %} · {{ e.note }}{% endif %}</div>
+    </div>
+    {{ plate(e.registration_number, "sm") }}
+    <span class="cr-amount">{{ e.amount_text }}</span>
+    <button class="iconbtn danger" type="button" data-action="open-cost-delete" aria-haspopup="dialog"
+            data-cost-id="{{ e.id }}" data-what="{{ e.amount_text }} for {{ e.name }}, {{ e.label }}, paid {{ e.paid_text }}"
+            aria-label="Delete {{ e.amount_text }} for {{ e.name }}, {{ e.label }}">{{ icon("trash", 18) }}</button>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if not missing %}
+<dialog class="dialog" id="cost-dialog" aria-labelledby="cost-title"{% if errors %} data-has-errors{% endif %}>
+  <div class="dialog-head" data-sheet-handle>
+    <h2 id="cost-title" tabindex="-1">Add a cost</h2>
+    <button class="iconbtn dialog-close" type="button" data-action="close" aria-label="Close">{{ icon("x") }}</button>
+  </div>
+  <div class="dialog-body">
+    {# Checked by the server alone, so each mistake is explained beside its field. #}
+    <form method="post" action="/costs?year={{ c.year }}" novalidate>
+      <div class="cost-when">
+        <div class="field">
+          <label for="cost-amount">Amount</label>
+          <input class="input" type="text" id="cost-amount" name="amount" inputmode="decimal" autocomplete="off"
+                 placeholder="₹12,500" value="{{ form.amount or '' }}" required {{ invalid("amount") }}>
+          {{ problem("amount") }}
+        </div>
+        <div class="field">
+          <label for="cost-paid">Paid on</label>
+          <input class="input" type="date" id="cost-paid" name="paid_on" max="{{ today }}"
+                 value="{{ form.paid_on or '' }}" required {{ invalid("paid_on") }}>
+          {{ problem("paid_on") }}
+        </div>
+      </div>
+      <div class="field">
+        <label for="cost-vehicle">Vehicle</label>
+        <select class="select" id="cost-vehicle" name="vehicle_id" required {{ invalid("vehicle_id") }}>
+          <option value="">Choose a vehicle</option>
+          {% for v in vehicles %}
+          <option value="{{ v.id }}"{% if form.vehicle_id == v.id | string %} selected{% endif %}>
+            {{- v.nickname or v.registration_number }}{% if v.nickname %} · {{ v.registration_number }}{% endif %}{% if (v.status or '') | upper == archived %} (archived){% endif -%}
+          </option>
+          {% endfor %}
+        </select>
+        {{ problem("vehicle_id") }}
+      </div>
+      <div class="field">
+        <label for="cost-field">Document</label>
+        <select class="select" id="cost-field" name="field" required {{ invalid("field") }}>
+          <option value="">Choose a document</option>
+          {% for value, label in document_labels %}
+          <option value="{{ value }}"{% if form.field == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        {{ problem("field") }}
+      </div>
+      <div class="field">
+        <label for="cost-note">Note <span class="optional">(optional)</span></label>
+        <input class="input" type="text" id="cost-note" name="note" autocomplete="off" maxlength="{{ note_max }}"
+               placeholder="Paid online, receipt in email" value="{{ form.note or '' }}" {{ invalid("note") }}>
+        {{ problem("note") }}
+      </div>
+      <div class="dialog-actions">
+        <button class="btn" type="button" data-action="close">Cancel</button>
+        <button class="btn btn-primary" type="submit">Add cost</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<dialog class="dialog" id="cost-delete-dialog" aria-labelledby="cost-del-title" aria-describedby="cost-del-text">
+  <div class="dialog-head" data-sheet-handle>
+    <h2 id="cost-del-title" tabindex="-1">Delete this cost?</h2>
+    <button class="iconbtn dialog-close" type="button" data-action="close" aria-label="Close">{{ icon("x") }}</button>
+  </div>
+  <div class="dialog-body">
+    <p class="muted" id="cost-del-text"><b data-slot="cost-what"></b>. This cannot be undone.</p>
+    <form method="post">
+      <input type="hidden" name="back" value="{{ back }}">
+      <div class="dialog-actions">
+        <button class="btn" type="button" data-action="close">Cancel</button>
+        <button class="btn btn-danger-solid" type="submit">Delete cost</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endif %}
 {% endblock %}

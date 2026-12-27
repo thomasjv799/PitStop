@@ -25,7 +25,8 @@ def provider_with(*payloads):
 def test_structured_result_and_json_mode():
     provider = provider_with('{"days": 7}')
     assert provider.generate_structured("When is renewal?", SCHEMA) == {"days": 7}
-    assert provider._client.chat.completions.create.call_args.kwargs["response_format"] == {"type": "json_object"}
+    sent = provider._client.chat.completions.create.call_args.kwargs
+    assert sent["response_format"] == {"type": "json_object"}
 
 
 @pytest.mark.parametrize("bad", ['not json', '[]', '{"days":"7"}', '{}', '{"days":7,"extra":1}'])

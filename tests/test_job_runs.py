@@ -18,7 +18,8 @@ def record(cursor):
 
 
 def test_empty_success_is_recorded(cursor):
-    with patch("cron.reminder_sweep.db.get_all_vehicles_with_expiry", return_value=[]), patch("cron.reminder_sweep.send_digest", return_value=False):
+    with patch("cron.reminder_sweep.db.get_all_vehicles_with_expiry", return_value=[]), \
+         patch("cron.reminder_sweep.send_digest", return_value=False):
         assert sweep() == 0
     assert record(cursor) == ("ok", None, {"vehicles_checked": 0, "reminders_sent": 0, "emails_sent": 0})
 

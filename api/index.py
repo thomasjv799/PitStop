@@ -13,6 +13,6 @@ from pathlib import Path
 # sys.path — without this, `from web.app import app` fails at cold start.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from web.app import app  # noqa: E402
+from web.app import app  # noqa: E402  pylint: disable=wrong-import-position
 
 __all__ = ["app"]

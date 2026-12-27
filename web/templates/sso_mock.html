@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Simulated identity provider{% endblock %}
+
+{# Deliberately carries no brand mark and no password field: it must never pass
+   for a real sign-in page. #}
+{% block body %}
+<main class="gate">
+  <div class="gatecard simcard">
+    <p class="simband">Simulation</p>
+    <h1>Simulated identity provider</h1>
+    <p class="gatelead"><b>This is a simulation, not a real sign-in page.</b> Never type a real password here.
+      It does not need one.</p>
+
+    <h2 id="who">Who should sign in to PitStop?</h2>
+    <form class="simpeople" method="post" action="/sso/mock" aria-labelledby="who">
+      <input type="hidden" name="state" value="{{ state }}">
+      <input type="hidden" name="nonce" value="{{ nonce }}">
+      {% for key, persona in personas.items() %}
+      <button class="list-row" type="submit" name="choice" value="{{ key }}">
+        <span class="list-main"><span class="list-title">{{ persona.name }}</span>
+          <span class="list-sub">{{ persona.about }}</span></span>
+        {{ icon("chevron", 18) }}
+      </button>
+      {% endfor %}
+    </form>
+
+    {# Its own form, so pressing Enter in a field submits what was typed rather
+       than the first persona's button. #}
+    <h2>Or make someone up</h2>
+    <form method="post" action="/sso/mock">
+      <input type="hidden" name="state" value="{{ state }}">
+      <input type="hidden" name="nonce" value="{{ nonce }}">
+      {% for key, label, kind, limit in (('name', 'Name', 'text', 120), ('email', 'Email', 'email', 254)) %}
+      <div class="field">
+        <label for="{{ key }}">{{ label }}</label>
+        <input class="input" id="{{ key }}" name="{{ key }}" type="{{ kind }}" value="{{ form[key] }}"
+               maxlength="{{ limit }}" autocomplete="off" required
+               {% if errors[key] %}aria-invalid="true" aria-describedby="{{ key }}-error"
+               {%- if key == 'name' or not errors['name'] %} autofocus{% endif %}{% endif %}>
+        {% if errors[key] %}<span class="field-error" id="{{ key }}-error">{{ icon("warning", 16) }}<span>{{ errors[key] }}</span></span>{% endif %}
+      </div>
+      {% endfor %}
+      <button class="btn btn-block" type="submit" name="choice" value="other">Continue</button>
+    </form>
+
+    <form method="post" action="/sso/mock">
+      <input type="hidden" name="state" value="{{ state }}">
+      <button class="btn btn-ghost btn-block" type="submit" name="choice" value="cancel">Cancel</button>
+    </form>
+  </div>
+</main>
+{% endblock %}

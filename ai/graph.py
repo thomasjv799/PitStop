@@ -159,7 +159,7 @@ def _build_graph():
     return g.compile()
 
 
-_graph = None
+_graph = None  # pylint: disable=invalid-name
 
 
 def _get_graph():

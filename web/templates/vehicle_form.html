@@ -1,88 +1,104 @@
 {% extends "_shell.html" %}
-{% from "_macros.html" import textfield, suggestfield %}
-{% block title %}{% if mode == 'edit' %}Edit {{ vehicle.registration_number }}{% else %}Add vehicle{% endif %} · PitStop{% endblock %}
+{% from "_macros.html" import textfield, plate %}
+{% from "_icons.html" import icon %}
+{% block title %}{% if errors %}Error: {% endif %}{% if mode == 'edit' %}Edit {{ vehicle.registration_number }}{% else %}Add vehicle{% endif %} · PitStop{% endblock %}
 
 {% block main %}
+{% set editing = mode == 'edit' %}
 <div class="pagehead">
   <div>
     <div class="crumb">
-      <a href="/fleet">Fleet</a> /
-      {% if mode == 'edit' %}<a href="/vehicles/{{ vehicle.registration_number }}">{{ vehicle.registration_number }}</a> / Edit
-      {% else %}Add vehicle{% endif %}
+      <a href="/fleet">Fleet</a>
+      {%- if editing %} / <a href="/vehicles/{{ vehicle.registration_number }}">{{ vehicle.nickname or vehicle.registration_number }}</a>{% endif %}
     </div>
-    <h1>{% if mode == 'edit' %}Edit vehicle{% else %}Add a vehicle{% endif %}</h1>
-    <div class="sub">
-      {% if mode == 'edit' %}Changes are written to the same records the bot and the cron sweep read.
-      {% else %}Only the registration number is required — expiry dates can be filled in later.{% endif %}
-    </div>
+    <h1>{{ 'Edit vehicle' if editing else 'Add a vehicle' }}</h1>
+    {% if not editing %}<div class="sub">Only the registration number is required. The rest can wait.</div>{% endif %}
   </div>
 </div>
 
 {% if errors %}
-<p class="flash flash-error">
-  {{ errors | length }} field{{ '' if errors | length == 1 else 's' }} need attention below.
-</p>
+{# detail.js moves focus here, which is what announces it. #}
+<div class="card errsum" id="form-errors" role="group" aria-labelledby="errsum-t" tabindex="-1">
+  {{ icon("warning", 22) }}
+  <div>
+    <h2 id="errsum-t">{{ 'One thing' if errors | length == 1 else errors | length ~ ' things' }} to fix. Nothing has been saved yet.</h2>
+    <ul>
+      {% for name, message in errors.items() %}
+      <li><a href="#f-{{ name }}">{{ message }}</a></li>
+      {% endfor %}
+    </ul>
+  </div>
+</div>
 {% endif %}
 
-<form class="card form" method="post"
-      action="{% if mode == 'edit' %}/vehicles/{{ vehicle.registration_number }}/edit{% else %}/vehicles/new{% endif %}"
+<form class="card vform" method="post" data-vehicle-form
+      action="{% if editing %}/vehicles/{{ vehicle.registration_number }}/edit{% else %}/vehicles/new{% endif %}"
       novalidate>
 
-  <div class="formsection">
-    <h2>Identity</h2>
-    <div class="sub">The registration mark is stored without spaces or hyphens, so <b>KL 04-AS 1371</b> and <b>kl04as1371</b> are the same vehicle.</div>
-    <div class="grid2">
-      {{ textfield('registration_number', 'Registration number', form, errors,
-                   placeholder='KL04AS1371', required=true) }}
-      {{ textfield('nickname', 'Nickname', form, errors,
-                   placeholder='Swift', hint='What the reminders will call it.') }}
-      {{ textfield('owner_name', 'Owner', form, errors, placeholder='Thomas V') }}
-      {{ textfield('registration_date', 'Registered on', form, errors, type='date') }}
+  <fieldset class="vform-section">
+    <legend>Vehicle</legend>
+    <div class="regrow">
+      {{ textfield('registration_number', 'Registration number', form, errors, placeholder='XX00AB1234',
+                   required=true, caps=true, hint='Spaces and hyphens are ignored.') }}
+      {# How it will be stored. A picture of the field beside it, so not read out. #}
+      {% set typed = form.get('registration_number', '') | upper | replace(' ', '') | replace('-', '') %}
+      <div class="regpreview{{ ' is-empty' if not typed }}" aria-hidden="true" data-plate-preview data-empty="XX00AB1234">{{ plate(typed or "XX00AB1234", "lg") }}</div>
     </div>
-  </div>
-
-  <div class="formsection">
-    <h2>Specification</h2>
-    <div class="sub">Optional, and free text — the suggestions are just the common values. These are the fields the VAHAN import fills in.</div>
-    <div class="grid2">
-      {{ textfield('manufacturer', 'Manufacturer', form, errors, placeholder='Maruti Suzuki') }}
-      {{ textfield('model', 'Model', form, errors, placeholder='Swift VXI') }}
-      {{ suggestfield('vehicle_class', 'Class', form, errors, vehicle_classes) }}
-      {{ suggestfield('fuel_type', 'Fuel type', form, errors, fuel_types) }}
-      {{ textfield('emission_norms', 'Emission norms', form, errors, placeholder='BHARAT STAGE VI') }}
-      {{ textfield('rto', 'RTO', form, errors, placeholder='ERNAKULAM') }}
-      {{ textfield('state', 'State', form, errors, placeholder='Kerala') }}
+    <div class="vgrid">
+      {{ textfield('nickname', 'Nickname', form, errors, hint='What reminders will call it.') }}
+      {{ textfield('owner_name', 'Owner', form, errors, autocomplete='name') }}
     </div>
-  </div>
+  </fieldset>
 
-  <div class="formsection">
-    <h2>Policy and permit</h2>
-    <div class="sub">Reference numbers carried alongside the expiry dates.</div>
-    <div class="grid2">
-      {{ textfield('insurance_company', 'Insurer', form, errors, placeholder='ICICI Lombard') }}
-      {{ textfield('insurance_policy_no', 'Policy number', form, errors) }}
-      {{ suggestfield('permit_type', 'Permit type', form, errors,
-                      ['Goods (National)', 'Goods (State)', 'Contract carriage', 'Stage carriage']) }}
-      {{ textfield('permit_no', 'Permit number', form, errors) }}
-    </div>
-  </div>
-
-  <div class="formsection">
-    <h2>Document expiry</h2>
-    <div class="sub">Leave a document blank if it does not apply. Each date you set starts its own reminder cycle at −7 days.</div>
-    <div class="grid2">
+  <fieldset class="vform-section">
+    <legend>Dates</legend>
+    <p class="sub">When each document expires. Leave one blank if it does not apply. Reminders start 7 days before.</p>
+    <div class="vgrid three">
       {% for field, short, long in documents %}
       {{ textfield(field, long, form, errors, type='date') }}
       {% endfor %}
+      {{ textfield('registration_date', 'Registered on', form, errors, type='date') }}
     </div>
-  </div>
+  </fieldset>
 
-  <div class="formactions">
-    {% if mode == 'edit' %}<span class="spacer">Editing {{ vehicle.registration_number }}</span>{% endif %}
-    <a class="btn" href="{% if mode == 'edit' %}/vehicles/{{ vehicle.registration_number }}{% else %}/fleet{% endif %}">Cancel</a>
-    <button class="btn btn-primary" type="submit">
-      {% if mode == 'edit' %}Save changes{% else %}Add vehicle{% endif %}
-    </button>
+  <fieldset class="vform-section">
+    <legend>Make and model</legend>
+    <div class="vgrid three">
+      {{ textfield('manufacturer', 'Manufacturer', form, errors) }}
+      {{ textfield('model', 'Model', form, errors) }}
+      {{ textfield('vehicle_class', 'Class', form, errors, options=vehicle_classes) }}
+      {{ textfield('fuel_type', 'Fuel type', form, errors, options=fuel_types) }}
+      {{ textfield('emission_norms', 'Emission norms', form, errors,
+                   options=('BHARAT STAGE III', 'BHARAT STAGE IV', 'BHARAT STAGE VI')) }}
+    </div>
+  </fieldset>
+
+  <fieldset class="vform-section">
+    <legend>Registration office</legend>
+    <div class="vgrid">
+      {{ textfield('rto', 'RTO', form, errors) }}
+      {{ textfield('state', 'State', form, errors, autocomplete='address-level1') }}
+    </div>
+  </fieldset>
+
+  <fieldset class="vform-section">
+    <legend>Insurance and permit</legend>
+    <div class="vgrid">
+      {{ textfield('insurance_company', 'Insurer', form, errors) }}
+      {{ textfield('insurance_policy_no', 'Policy number', form, errors, caps=true) }}
+      {{ textfield('permit_type', 'Permit type', form, errors,
+                   options=('Goods (National)', 'Goods (State)', 'Contract carriage', 'Stage carriage')) }}
+      {{ textfield('permit_no', 'Permit number', form, errors, caps=true) }}
+    </div>
+  </fieldset>
+
+  <div class="savebar">
+    <a class="btn" href="{% if editing %}/vehicles/{{ vehicle.registration_number }}{% else %}/fleet{% endif %}">Cancel</a>
+    <button class="btn btn-primary" type="submit">{{ 'Save changes' if editing else 'Add vehicle' }}</button>
   </div>
 </form>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', path='detail.js') }}" defer></script>
 {% endblock %}

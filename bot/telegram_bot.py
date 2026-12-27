@@ -28,7 +28,7 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     except Exception as exc:
         logger.error("Telegram handler error: %s", exc, exc_info=True)
         await update.message.reply_text(
-            f"⚠️ Something went wrong — please try again.",
+            "⚠️ Something went wrong — please try again.",
             parse_mode=None,
         )
 

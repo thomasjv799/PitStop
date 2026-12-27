@@ -1,6 +1,6 @@
 """The dashboard view model — pure functions, no database."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -66,23 +66,57 @@ def test_classify_still_reports_na_for_a_snoozed_field_with_no_date():
 # ── the reminder ladder ──────────────────────────────────────────────────
 
 
-def test_next_offset_matches_the_cron_schedule():
-    # 5 days out: −7 has fired, −3 is next.
-    assert service.next_offset(5) == -3
-    # 136 days out: nothing has fired, −7 is first.
+def test_next_offset_skips_what_was_sent():
+    assert service.next_offset(5, {-7}) == -3
     assert service.next_offset(136) == -7
-    # 11 days overdue: −7…+7 have fired, +15 is next.
-    assert service.next_offset(-11) == 15
+    assert service.next_offset(-11, {-7, -3, -1, 0, 1, 3, 7}) == 15
+
+
+def test_next_offset_includes_one_the_sweep_can_still_catch_up():
+    # The sweep looks back two days, so a missed offset is next until then.
+    assert service.next_offset(5) == -7
+    assert service.next_offset(4) == -3
+    assert service.next_offset(0) == -1
+    assert service.next_offset(-32) == 30
 
 
 def test_next_offset_is_exhausted_past_the_last_step():
-    assert service.next_offset(-31) is None
+    assert service.next_offset(-31, {30}) is None
+    assert service.next_offset(-33) is None
     assert service.next_offset(None) is None
 
 
-def test_next_offset_on_the_expiry_day_itself():
-    # today == expiry: offset 0 fires today, so +1 is what is still ahead.
-    assert service.next_offset(0) == 1
+def test_dashboard_and_vehicle_page_name_the_same_next_reminder():
+    v = veh(1, "Ace", "KL08BR1104", pucc_valid_until=TODAY)
+    log = [{"expiry_field": "pucc_valid_until", "expiry_date": TODAY,
+            "trigger_offset": -1, "sent_at": None}]
+    counts = service.index_reminders([{
+        "vehicle_id": 1, "expiry_field": "pucc_valid_until", "expiry_date": TODAY,
+        "sent": 1, "offsets": [-1]}])
+    cell = _cell(v, "pucc_valid_until", reminders=counts)
+    doc = next(d for d in service.build_detail(v, TODAY, [], log)["documents"]
+               if d["field"] == "pucc_valid_until")
+    assert cell["next_offset_date"] == doc["next_offset_date"] == "today"
+    assert cell["next_offset"] == doc["next_offset"] == 0
+    assert "due today" in doc["reminder_text"]
+
+
+def test_a_date_at_the_end_of_the_calendar_is_shown_and_refused():
+    v = veh(1, "Ace", "KL08BR1104", mv_tax_valid_until=date.max)
+    assert service.build_detail(v, TODAY)["documents"]
+    assert service.parse_optional_date("9999-12-31") == (None, False)
+    assert service.parse_optional_date("2040-01-01") == (date(2040, 1, 1), True)
+
+
+def test_the_list_does_not_count_a_paused_document_as_overdue():
+    late = TODAY - timedelta(days=5)
+    vehicles = [veh(1, "Paused", "KL08BR1104", pucc_valid_until=late),
+                veh(2, "Late", "KL08BR1105", pucc_valid_until=TODAY - timedelta(days=2))]
+    snoozes = [{"vehicle_id": 1, "expiry_field": "pucc_valid_until",
+                "snoozed_until": None, "reason": "", "created_by": ""}]
+    groups = service.timeline_groups(service.build_fleet(vehicles, TODAY, snoozes))
+    assert [(g["title"], len(g["entries"])) for g in groups] == [
+        ("Overdue", 1), ("Expired, reminders paused", 1)]
 
 
 # ── cells ────────────────────────────────────────────────────────────────
@@ -108,9 +142,9 @@ def test_cell_counts_only_reminders_against_the_current_expiry_date():
     expiry = date(2026, 9, 4)
     v = veh(1, "Swift", "KL04AS1371", pucc_valid_until=expiry)
     reminders = {
-        (1, "pucc_valid_until", expiry): {"sent": 1},
+        (1, "pucc_valid_until", expiry): {"sent": 1, "offsets": [-7]},
         # A previous cycle, against the date this document used to carry.
-        (1, "pucc_valid_until", date(2025, 9, 4)): {"sent": 9},
+        (1, "pucc_valid_until", date(2025, 9, 4)): {"sent": 9, "offsets": [-3]},
     }
     cell = _cell(v, "pucc_valid_until", reminders=reminders)
     assert cell["reminders_sent"] == 1
@@ -324,6 +358,105 @@ def test_detail_ladder_lights_the_offsets_that_fired():
 def test_detail_reports_the_archived_flag():
     assert service.build_detail(FULL, TODAY)["archived"] is False
     assert service.build_detail({**FULL, "status": "archived"}, TODAY)["archived"] is True
+
+def _doc(field, vehicle=None, snoozes=(), offsets=()):
+    vehicle = vehicle or FULL
+    log = [{"expiry_field": field, "expiry_date": vehicle[field], "trigger_offset": o,
+            "sent_at": None} for o in offsets]
+    detail = service.build_detail(vehicle, TODAY, snoozes, log)
+    return next(d for d in detail["documents"] if d["field"] == field)
+
+
+def _states(doc):
+    return {s["offset"]: s["state"] for s in doc["ladder"]}
+
+
+def test_ladder_says_what_became_of_every_reminder():
+    pucc = _doc("pucc_valid_until", offsets=(-7,))
+    assert _states(pucc) == {-7: "sent", -3: "next", -1: "upcoming", 0: "upcoming",
+                             1: "upcoming", 3: "upcoming", 7: "upcoming",
+                             15: "upcoming", 30: "upcoming"}
+    first = pucc["ladder"][0]
+    assert (first["when"], first["long_date_text"], first["state_text"]) == (
+        "7 days before", "28 Aug 2026", "Sent")
+    assert pucc["reminder_text"] == "1 of 9 reminders sent. Next on 01 Sep 2026."
+
+
+def test_ladder_owns_up_to_a_reminder_that_never_went_out():
+    # Eight days past expiry with an empty log. The sweep can still catch up on
+    # the seventh day's reminder; everything before that is gone for good.
+    late = dict(FULL, pucc_valid_until=TODAY - timedelta(days=8))
+    states = _states(_doc("pucc_valid_until", late))
+    assert [o for o, s in states.items() if s == "missed"] == [-7, -3, -1, 0, 1, 3]
+    assert states[7] == "next" and states[15] == "upcoming"
+    assert _doc("pucc_valid_until", late)["reminder_text"].startswith(
+        "0 of 9 reminders sent, 6 missed.")
+
+
+def test_a_reminder_due_today_is_next_until_it_is_sent():
+    today = dict(FULL, pucc_valid_until=TODAY)
+    unsent = _doc("pucc_valid_until", today, offsets=(-7, -3, -1))
+    assert _states(unsent)[0] == "next"
+    assert unsent["reminder_text"] == "3 of 9 reminders sent. The next is due today."
+    sent = _doc("pucc_valid_until", today, offsets=(-7, -3, -1, 0))
+    assert _states(sent)[1] == "next"
+
+
+def test_nothing_is_next_while_reminders_are_off():
+    snooze = [{"vehicle_id": 1, "expiry_field": "pucc_valid_until", "snoozed_until": None,
+               "reason": "Being sold", "created_by": "web:demo"}]
+    paused = _doc("pucc_valid_until", snoozes=snooze, offsets=(-7,))
+    assert set(_states(paused).values()) == {"sent", "off"}
+    assert paused["reminder_text"] == (
+        "1 of 9 reminders sent. Paused until someone resumes them. Reason: Being sold")
+    archived = _doc("pucc_valid_until", dict(FULL, status="ARCHIVED"), offsets=(-7,))
+    assert set(_states(archived).values()) == {"sent", "off"}
+
+
+def test_the_ladder_catches_up_for_as_long_as_the_sweep_does():
+    from cron.reminder_sweep import CATCH_UP_DAYS
+    from web.config import REMINDER_CATCH_UP_DAYS
+    assert REMINDER_CATCH_UP_DAYS == CATCH_UP_DAYS
+
+
+def test_detail_puts_the_most_urgent_document_first():
+    mixed = dict(FULL, insurance_valid_until=TODAY + timedelta(days=90),
+                 pucc_valid_until=TODAY + timedelta(days=4),
+                 fitness_valid_until=TODAY - timedelta(days=2),
+                 mv_tax_valid_until=TODAY - timedelta(days=60))
+    snooze = [{"vehicle_id": 1, "expiry_field": "mv_tax_valid_until", "snoozed_until": None}]
+    documents = service.build_detail(mixed, TODAY, snooze)["documents"]
+    # Paused was dismissed on purpose, and no date is nothing to act on.
+    assert [d["label"] for d in documents] == [
+        "Fitness", "PUCC", "Insurance", "MV Tax", "Permit"]
+
+
+@pytest.mark.parametrize("days, text", [
+    (-11, "11 days overdue"), (-1, "1 day overdue"), (0, "Expires today"),
+    (1, "1 day left"), (24, "24 days left"), (200, "Clear"),
+])
+def test_document_status_is_said_in_words(days, text):
+    v = dict(FULL, pucc_valid_until=TODAY + timedelta(days=days))
+    assert _doc("pucc_valid_until", v)["status_text"] == text
+
+
+def test_detail_groups_hold_every_field_once_and_set_the_empty_ones_apart():
+    groups = service.build_detail(FULL, TODAY)["groups"]
+    assert [g["title"] for g in groups] == ["Vehicle", "Registration", "Insurance", "Permit"]
+    keys = [f["key"] for g in groups for f in g["filled"] + g["missing"]]
+    assert sorted(keys) == sorted(k for k, _ in service.DETAIL_FIELDS)
+    permit = groups[-1]
+    assert permit["filled"] == []
+    assert [f["key"] for f in permit["missing"]] == ["permit_type", "permit_no"]
+
+
+def test_detail_status_is_words_and_never_missing():
+    # The column holds ACTIVE, ARCHIVED or, in old rows, nothing at all.
+    for stored, shown in ((None, "Active"), ("ACTIVE", "Active"), ("ARCHIVED", "Archived")):
+        groups = service.build_detail(dict(FULL, status=stored), TODAY)["groups"]
+        values = {f["key"]: f["value"] for g in groups for f in g["filled"]}
+        assert values["status"] == shown
+
 
 
 # ── accounts ─────────────────────────────────────────────────────────────
@@ -561,3 +694,35 @@ def test_email_normalisation_trims_as_well_as_lowercases():
     assert service.normalise_email("  Ravi@Example.COM  ") == "ravi@example.com"
     assert service.validate_recipient(
         {"email": "  Ravi@Example.COM  "})["values"]["email"] == "ravi@example.com"
+
+
+# ── is the sweep still running? ──────────────────────────────────────────
+
+
+NOW = datetime(2026, 12, 25, 9, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("age, status, expected", [
+    (timedelta(hours=6), "ok", "ok"),
+    (timedelta(days=2), "ok", "ok"),
+    (timedelta(days=2, seconds=1), "ok", "stale"),
+    (timedelta(hours=6), "error", "failed"),
+    (timedelta(days=9), "error", "stale"),      # it failed, and then it stopped
+])
+def test_sweep_health(age, status, expected):
+    run = {"started_at": NOW - age, "status": status, "error_text": None}
+    assert service.sweep_health(run, NOW)["state"] == expected
+
+
+@pytest.mark.parametrize("run", [None, {}, {"status": "unknown"}])
+def test_not_knowing_about_the_sweep_is_not_a_failure(run):
+    assert service.sweep_health(run, NOW) == {"state": "unknown"}
+
+
+@pytest.mark.parametrize("stored, shown", [
+    ("OperationalError", "OperationalError"), (None, ""),
+    ("could not connect to db.example as postgres", ""),
+])
+def test_only_an_exception_class_is_shown(stored, shown):
+    run = {"started_at": NOW, "status": "error", "error_text": stored}
+    assert service.sweep_health(run, NOW)["error"] == shown

@@ -1,55 +1,85 @@
 {% extends "_shell.html" %}
-{% from "_macros.html" import badge, cellattrs %}
+{% from "_macros.html" import badge, cellattrs, plate %}
+{% from "_overview.html" import tone %}
+{% from "_icons.html" import icon %}
 {% block title %}Fleet · PitStop{% endblock %}
 
 {% block main %}
-<div class="pagehead">
+<div class="pagehead fleet-head">
   <div>
     <h1>Fleet</h1>
     <div class="sub">
-      {{ stats.total }} vehicle{{ '' if stats.total == 1 else 's' }} ·
-      {{ stats.overdue }} overdue · {{ stats.soon }} due within {{ soon_days }} days
+      {{ stats.overdue }} vehicle{{ '' if stats.overdue == 1 else 's' }} overdue · {{ stats.soon }} due within {{ soon_days }} days
     </div>
   </div>
   <div class="headactions">
-    <div class="seg">
-      <a class="seg-opt" href="/fleet" {% if scope == 'all' %}aria-current="page"{% endif %}>All</a>
-      <a class="seg-opt" href="/fleet?scope=attention" {% if scope == 'attention' %}aria-current="page"{% endif %}>Needs attention</a>
-      <a class="seg-opt" href="/fleet?scope=archived" {% if scope == 'archived' %}aria-current="page"{% endif %}>Archived</a>
-    </div>
+    {% if rows %}<a class="btn" href="/fleet.csv?scope={{ scope }}">{{ icon("download", 17) }}Download CSV</a>{% endif %}
     <a class="btn btn-primary" href="/vehicles/new">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-      Add vehicle
+      {{ icon("plus", 17) }}Add vehicle
     </a>
   </div>
 </div>
 
-{% if rows %}
 <div class="fleet-toolbar">
-  <label class="fleet-search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><span class="sr-only">Search vehicles by name, registration or owner</span><input type="search" id="fleet-search" placeholder="Search name, registration or owner…" autocomplete="off"></label>
-  <span class="muted" id="fleet-count" role="status">{{ rows | length }} vehicles</span>
+  <nav class="seg" aria-label="Show">
+    <a class="seg-opt" href="/fleet" {% if scope == 'all' %}aria-current="page"{% endif %}>All</a>
+    <a class="seg-opt" href="/fleet?scope=attention" {% if scope == 'attention' %}aria-current="page"{% endif %}>Needs attention</a>
+    <a class="seg-opt" href="/fleet?scope=archived" {% if scope == 'archived' %}aria-current="page"{% endif %}>Archived</a>
+  </nav>
+  {% if rows %}
+  <label class="inputwrap">{{ icon("search", 18) }}<span class="sr-only">Search vehicles by name, registration or owner</span>
+    <input class="input" type="search" id="fleet-search" placeholder="Name, registration or owner" autocomplete="off" aria-keyshortcuts="/">
+    <kbd aria-hidden="true">/</kbd></label>
+  <span class="muted num" id="fleet-count" role="status">{{ rows | length }} vehicle{{ '' if rows | length == 1 else 's' }}</span>
+  {% endif %}
 </div>
-<div class="card scroll-x">
-  <table class="matrix">
+
+{% if rows %}
+<div data-fleet-results>
+{# On a phone: a card per vehicle, saying only what needs doing and what comes
+   next. Everything else is one tap away on the vehicle page. #}
+<ul class="fleet-cards plainlist">
+  {% for row in rows %}
+  <li data-vehicle-row="{{ row.id }}" data-search="{{ row.nickname }} {{ row.registration_number }} {{ row.owner_name }}">
+    <a class="card fcard" href="/vehicles/{{ row.registration_number }}">
+      <span class="fcard-head"><span class="fcard-name">{{ row.nickname }}</span>{{ plate(row.registration_number, "sm") }}</span>
+      {% if row.owner_name %}<span class="fcard-sub">{{ row.owner_name }}</span>{% endif %}
+      {% if row.card.attention %}<span class="fcard-docs">
+        {% for cell in row.card.attention %}<span class="fcard-doc"><span>{{ cell.long_label }}</span><span class="badge badge-{{ tone(cell.status) }}">{{ cell.state_text }}</span></span>
+        {% endfor %}
+      </span>{% endif %}
+      <span class="fcard-sub num">
+        {%- if row.card.next %}{{ 'Then' if row.card.attention else 'Next' }} {{ row.card.next.long_label }}, {{ row.card.next.long_date_text }}
+        {%- elif not row.card.dated %}No dates recorded
+        {%- else %}No later dates{% endif %}
+        {%- if row.card.paused %} · {{ row.card.paused }} paused{% endif -%}
+      </span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+<div class="card matrix-wrap">
+  <table class="table matrix">
+    <caption class="sr-only">Vehicles and when each document expires, nearest first</caption>
     <thead>
       <tr>
-        <th>Vehicle</th>
-        {% for field, short, long in documents %}<th>{{ short }}</th>{% endfor %}
-        <th class="acts-head"><span class="sr-only">Actions</span></th>
+        <th scope="col">Vehicle</th>
+        {% for field, short, long in documents %}<th scope="col">{{ short }}</th>{% endfor %}
+        <th scope="col"><span class="sr-only">Actions</span></th>
       </tr>
     </thead>
     <tbody>
       {% for row in rows %}
-      <tr data-vehicle-row data-search="{{ row.nickname }} {{ row.registration_number }} {{ row.owner_name or '' }}">
-        <td class="vcell">
+      <tr data-vehicle-row="{{ row.id }}" data-search="{{ row.nickname }} {{ row.registration_number }} {{ row.owner_name or '' }}">
+        <th scope="row" class="vcell">
           <a class="vname" href="/vehicles/{{ row.registration_number }}">{{ row.nickname }}</a>
-          <span class="vreg">{{ row.registration_number }}{% if row.owner_name %} · {{ row.owner_name }}{% endif %}</span>
-        </td>
+          <span class="vmeta">{{ plate(row.registration_number, "sm") }}{% if row.owner_name %}<span>{{ row.owner_name }}</span>{% endif %}</span>
+        </th>
         {% for cell in row.cells %}
         <td>
-          <button type="button" class="doc"
+          <button type="button" class="doc" aria-haspopup="dialog"
                   {{ cellattrs(cell, row.id, row.registration_number, row.nickname) }}
-                  aria-label="{{ cell.long_label }} for {{ row.nickname }}{% if cell.date_text %}, expires {{ cell.date_text }}{% else %}, not set{% endif %}">
+                  aria-label="{{ cell.long_label }} for {{ row.nickname }}, {{ cell.state_text }}{% if cell.date_text %}, {{ cell.long_date_text }}{% endif %}">
             {{ badge(cell) }}
           </button>
         </td>
@@ -58,24 +88,20 @@
           <div class="rowacts">
             <a class="iconbtn" href="/vehicles/{{ row.registration_number }}/edit"
                title="Edit {{ row.registration_number }}" aria-label="Edit {{ row.registration_number }}">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/></svg>
+              {{ icon("edit", 18) }}
             </a>
             <form method="post" action="/vehicles/{{ row.registration_number }}/archive">
               <input type="hidden" name="archived" value="{{ '0' if row.archived else '1' }}">
               <button class="iconbtn" type="submit"
                       title="{{ 'Restore' if row.archived else 'Archive' }} {{ row.registration_number }}"
                       aria-label="{{ 'Restore' if row.archived else 'Archive' }} {{ row.registration_number }}">
-                {% if row.archived %}
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/></svg>
-                {% else %}
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11h14V8M10 12h4"/></svg>
-                {% endif %}
+                {{ icon("restore" if row.archived else "archive", 18) }}
               </button>
             </form>
-            <button class="iconbtn danger" type="button" data-action="open-delete"
+            <button class="iconbtn danger" type="button" data-action="open-delete" aria-haspopup="dialog"
                     data-reg="{{ row.registration_number }}" data-nickname="{{ row.nickname }}"
                     title="Delete {{ row.registration_number }}" aria-label="Delete {{ row.registration_number }}">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg>
+              {{ icon("trash", 18) }}
             </button>
           </div>
         </td>
@@ -84,16 +110,27 @@
     </tbody>
   </table>
 </div>
-<p class="card empty" id="fleet-no-results" hidden>No matching vehicles. Try another name, registration or owner.</p>
+</div>
+<div class="card empty" id="fleet-no-results" hidden>
+  {{ icon("search", 28) }}
+  <h2>No matching vehicles</h2>
+  <p>Try another name, registration or owner.</p>
+  <button class="btn" type="button" data-action="clear-search">Clear search</button>
+</div>
 {% else %}
 <div class="card empty">
   {% if scope == 'attention' %}
+    {{ icon("check", 28) }}
     <h2>Nothing needs attention</h2>
-    <p>Every document is more than {{ soon_days }} days out.</p>
+    <p>No document is overdue or due in the next {{ soon_days }} days.</p>
+    <a class="btn" href="/fleet">Show all vehicles</a>
   {% elif scope == 'archived' %}
+    {{ icon("archive", 28) }}
     <h2>No archived vehicles</h2>
     <p>Archiving a vehicle keeps its record but stops all reminders.</p>
+    <a class="btn" href="/fleet">Show all vehicles</a>
   {% else %}
+    {{ icon("fleet", 28) }}
     <h2>No vehicles yet</h2>
     <p>Add your first vehicle and PitStop will start tracking its documents.</p>
     <a class="btn btn-primary" href="/vehicles/new">Add a vehicle</a>

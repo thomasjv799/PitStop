@@ -1,26 +1,31 @@
 {% extends "base.html" %}
 {% from "_mark.html" import mark %}
-{% block title %}Awaiting approval · PitStop{% endblock %}
+{% from "_icons.html" import icon %}
+{% block title %}Waiting for approval · PitStop{% endblock %}
 
 {% block body %}
-<main class="centered">
-  <div class="card authcard">
-    <div class="brand">{{ mark(22) }}PitStop</div>
-    <h1>Awaiting approval</h1>
-    <p class="authlead">
-      You're signed in as <b>{{ user.email or user.sub }}</b>, but an
-      administrator hasn't granted access yet. Nothing about the fleet is
-      visible until then.
-    </p>
-    {% if admin_email %}
-    <p class="authlead muted" style="font-size:12px">
-      The administrator for this instance is <b>{{ admin_email }}</b>.
-    </p>
+<main class="gate">
+  <div class="card gatecard">
+    <div class="brand">{{ mark(28) }}PitStop</div>
+    <h1>Waiting for approval</h1>
+    <p class="gatelead">An administrator hasn't granted access yet. There is nothing else for you to do.</p>
+
+    <ol class="gatesteps">
+      <li class="done"><span class="step-mark">{{ icon("check", 14) }}</span>
+        <div><b>Signed in</b><span>{{ user.email or user.sub }}</span></div></li>
+      <li><span class="step-mark"></span>
+        <div><b>Approval</b><span>{% if admin_email %}Ask {{ admin_email }}{% else %}Not yet{% endif %}</span></div></li>
+    </ol>
+
+    {# The answer to "check again" is usually the same page, so it has to say it looked. #}
+    {% if request.query_params.get("checked") %}
+    <p class="flash" role="status">{{ icon("clock", 18) }}<span>Checked just now. Not approved yet.</span></p>
     {% endif %}
-    <div class="waitactions">
-      <a class="btn btn-primary" href="/pending">Check again</a>
+    <div class="gateacts">
+      <a class="btn btn-primary" href="/pending?checked=1">Check again</a>
       <form method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form>
     </div>
+    {% if user.mode == 'mock' %}<p class="gatenote">Demo sign-on. This is a made-up account.</p>{% endif %}
   </div>
 </main>
 {% endblock %}
