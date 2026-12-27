@@ -17,16 +17,19 @@ starting on it would mean rebuilding.
 
 ## What it creates
 
-One Worker named `<app_name>-<environment>`, and up to three containers of
-1 GiB each, started from the same image:
+Terraform creates a Worker named `<app_name>-<environment>`, its version and
+deployment, its schedule, its address, and the container application that
+Cloudflare bills. The Worker then starts up to three containers of 1 GiB each,
+from the same image:
 
 | Container | When it runs |
 | --- | --- |
-| web | From the first visit until 10 minutes after the last (`ENABLE_WEB`, on) |
-| bots | Always (`ENABLE_BOTS`, off) |
-| sweep | At 01:30 UTC until it finishes (`ENABLE_SWEEP`, off) |
+| web | From the first visit until 10 minutes after the last (`enable_web`, on) |
+| bots | Always (`enable_bots`, off) |
+| sweep | At 01:30 UTC until it finishes (`enable_sweep`, off) |
 
-The address is `https://<name>.<your-subdomain>.workers.dev`, or `DOMAIN`.
+The address is `https://<name>.<your-subdomain>.workers.dev`, or `domain`,
+whose DNS record and certificate Cloudflare adds.
 
 **Why 10 minutes.** A container is billed while it is up. Ten minutes covers a
 visit without a second cold start; the first page after a quiet spell takes
@@ -58,43 +61,42 @@ page left open that keeps asking the server for something keeps web up too.
 
 ## Deploy
 
-Needs Node 22.18+ and a Workers Paid account. Docker too, unless `IMAGE` is
-already in Cloudflare's registry.
+Needs Terraform 1.11+, Node 22.18+ and a Workers Paid account. Docker too,
+unless `image` is already in Cloudflare's registry.
 
 1. Settings. No secrets go in this file, and git ignores it.
 
    ```bash
    cd infra/cloudflare
-   cp settings.env.example settings.env   # fill in IMAGE and ADMIN_EMAIL
+   cp settings.tfvars.example settings.tfvars   # fill in the first three
    ./run.sh init
    npx wrangler login
    ```
 
-   `IMAGE` is any reference Docker on this machine can pull, or build it here:
+   The environment wins over the file, under the same names in capitals
+   (`IMAGE`, `ADMIN_EMAIL`, `ENABLE_BOTS`).
+
+   Terraform cannot sign in to Cloudflare itself, so `run.sh` lends it
+   Wrangler's sign-in. A `CLOUDFLARE_API_TOKEN` in the environment is used
+   instead if there is one. It needs three account permissions, each at Edit:
+   Workers Scripts, Containers and Secrets Store.
+
+   `image` is any reference Docker on this machine can pull, or build it here:
 
    ```bash
    docker build --platform linux/amd64 -t pitstop:"$(git rev-parse --short HEAD)" ../..
    ```
 
-   Deploying copies it to Cloudflare's registry, the only one it runs from. It
-   must be `linux/amd64`. A reference of the form
-   `registry.cloudflare.com/<account>/<name>@sha256:<digest>` is used as it is.
+   Cloudflare runs images only from its own registry, and only `linux/amd64`.
+   `./run.sh deploy` copies the image there and gives Terraform the digest. An
+   image that is already there, as
+   `registry.cloudflare.com/<account>/<name>@sha256:<digest>`, is used as it is.
 
-2. Secrets. This asks for each one that the enabled processes need, without
-   showing it. The first prompt offers to create the Worker: say yes.
+2. The [secrets](#secrets).
 
    ```bash
    ./run.sh secrets
    ```
-
-   They are [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/):
-   write-only once set, and handed to a container when it starts, each process
-   getting only its own. Deploying stops and names any that is missing.
-   `RESEND_API_KEY` is optional; set it, if the sweep should send email, with
-   `npx wrangler secret put RESEND_API_KEY -c .wrangler/pitstop/wrangler.json`.
-
-   `DATABASE_URI` must be the pooler address. Use the transaction pooler (port
-   6543): containers come and go, and each start opens new connections.
 
 3. Deploy.
 
@@ -106,22 +108,94 @@ already in Cloudflare's registry.
 
 4. Register `<web_url>/auth/callback` with the identity provider.
 
-In CI, set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. There is no state
-file to share: Cloudflare holds the deployed version.
-
 A deployment does not restart running containers. The Worker notices that a
-container belongs to an older version, or to older secrets, and replaces it: on
-the next visit for web, within five minutes for the bots.
+container belongs to an older version and replaces it: on the next visit for
+web, within five minutes for the bots.
+
+## Secrets
+
+Kept in Cloudflare's [Secrets Store](https://developers.cloudflare.com/secrets-store/)
+(open beta), as `<app_name>_<environment>_<NAME>` with every hyphen turned into
+an underscore. Terraform is given only the names, so no value reaches the state
+file. The Worker reads them when it starts a container, and hands each process
+only its own.
+
+| Process | Needs |
+| --- | --- |
+| web | `DATABASE_URI` `SESSION_SECRET` `OIDC_CLIENT_ID` `OIDC_CLIENT_SECRET` |
+| bots | `DATABASE_URI` `DISCORD_BOT_TOKEN` `GROQ_API_KEY` |
+| sweep | `DATABASE_URI` `DISCORD_BOT_TOKEN` `DISCORD_CHANNEL_ID`, and `RESEND_API_KEY` if it should send email |
+
+`./run.sh secrets` asks for each one that the enabled processes use, without
+showing it. The value lands in neither the shell history nor the process list.
+`plan` and `deploy` stop and name any that is missing.
+
+After changing a secret, run `./run.sh deploy`. Terraform sees that it was
+changed, though not to what, and makes a new version, which is what replaces
+the running containers.
+
+An account has one store for everything on it. `run.sh` creates it if there is
+none, and Terraform never owns it, so `destroy` leaves the secrets alone. Delete
+them in the dashboard, or with the ids that the first two commands print:
+
+```bash
+npx wrangler secrets-store store list --remote
+npx wrangler secrets-store secret list <store id> --remote --per-page 100
+npx wrangler secrets-store secret delete <store id> --secret-id <id> --remote
+```
+
+Without `--remote` Wrangler only touches a local copy.
+
+`DATABASE_URI` must be the pooler address. Use the transaction pooler (port
+6543): containers come and go, and each start opens new connections.
+
+## State
+
+By default state is a file in this folder, which is fine for one person on one
+machine. To share it, or to deploy from CI (`run.sh` refuses to without it),
+create a private [R2](https://developers.cloudflare.com/r2/) bucket, an R2 API
+token for that bucket, and a `backend.hcl` here, which git ignores.
+`TF_BACKEND_CONFIG=/path/to/file` works too.
+
+```hcl
+bucket       = "your-state-bucket"
+key          = "pitstop/production/cloudflare.tfstate"
+region       = "auto"
+endpoints    = { s3 = "https://<account id>.r2.cloudflarestorage.com" }
+access_key   = "..." # or AWS_ACCESS_KEY_ID in the environment
+secret_key   = "..." # or AWS_SECRET_ACCESS_KEY
+use_lockfile = true
+
+# R2 speaks the S3 protocol but is not AWS.
+skip_credentials_validation = true
+skip_metadata_api_check     = true
+skip_region_validation      = true
+skip_requesting_account_id  = true
+skip_s3_checksum            = true
+```
+
+These come from Cloudflare's
+[own instructions](https://developers.cloudflare.com/terraform/advanced-topics/remote-backend/).
+Any other S3 bucket works as well, as [the AWS target](../aws/README.md#state)
+shows. If local state already exists, `./run.sh init` stops and says so; move it
+once with `terraform init -migrate-state -backend-config=backend.hcl`.
+
+One state is one copy. Changing `app_name` or `environment` renames what is
+there and does not start a second copy. For that, use another checkout or a
+`backend.hcl` with another `key`.
 
 ## Roll back
 
-Set `IMAGE` to the previous reference and run `./run.sh deploy`. For the quicker
-`npx wrangler rollback -c .wrangler/pitstop/wrangler.json`, the old image must
-still be in the registry. Database migrations are separate and do not roll back.
+Set `image` to the previous reference and run `./run.sh deploy`. The digest that
+ran is printed by each deployment, and using it skips the copy. Database
+migrations are separate and do not roll back.
 
-`./run.sh destroy` deletes the Worker, its secrets and its containers. Wrangler
-alone leaves the containers running and billed, so check with
-`npx wrangler containers list` afterwards. Images stay; remove them with `npx wrangler containers images delete`.
+`./run.sh destroy` deletes the container application first, then the Worker, and
+then asks Cloudflare whether anything of that name is still there. An
+application outlives its Worker and keeps costing money, so if the script
+reports one, delete it with `npx wrangler containers delete <id>`. The secrets
+stay, and so do the images: `npx wrangler containers images list`, then
+`npx wrangler containers images delete <image>:<tag>`.
 
 ## Trust and headers
 
@@ -132,51 +206,87 @@ taking the address from `CF-Connecting-IP`, which Cloudflare sets. That is what
 makes it safe for uvicorn to believe them, and what keeps the sign-in callback
 on `https`. Nothing can reach the container except through the Worker.
 
-## Why no Terraform, and why Wrangler
+## What is Terraform and what is not
 
-Wrangler has to build and upload the image and the Worker in any case, and it
-also creates the custom domain and its DNS record. All that would be left for
-Terraform is [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/),
-a second sign-in in front of the app. That would block calendar apps, which
-cannot sign in, from the private calendar link, and it would double the approval step
-PitStop already has. If you want it, add it in the Cloudflare dashboard with a
-bypass for the calendar path.
+Everything that exists on Cloudflare because of this target is in Terraform's
+state, except the secrets and the copied images.
 
-Cloudflare now recommends its newer `cf` command for new projects. Wrangler is
-used because it is supported, documented for everything here, and has a
-`--dry-run` that needs no account.
+One object goes through a second provider. Cloudflare's own provider has no
+resource for a container application; the
+[API reference](https://developers.cloudflare.com/api/resources/containers/subresources/applications/methods/create/)
+says creating one "is not implemented in Terraform". It is a single request
+though, so `restapi_object` from
+[mastercard/restapi](https://registry.terraform.io/providers/Mastercard/restapi/latest)
+sends it. That way it is planned and destroyed with the rest, which matters
+because it is the part that costs money. Once Cloudflare's provider can do it,
+that block and the provider can go.
 
-The settings rules that Terraform checks for AWS are in `render.mjs` here, with
-tests in `test/`.
+Three things stay outside, because Terraform has no way to do them:
+
+- Copying the image. `wrangler containers push` knows how to sign in to that
+  registry.
+- Asking Cloudflare to prepare the image and waiting for it, which Wrangler
+  does before each of its own deployments. `api.mjs` makes the same request.
+- Bundling the Worker's TypeScript, with esbuild.
+
+Two things differ from what Wrangler would send. Terraform has no field for the
+map of image names, so the Worker gets the digest as an ordinary setting,
+`IMAGE`. And the Worker finds its containers through `ctx.exports` rather than a
+binding, because Cloudflare refuses a version that binds a class no deployment
+has created yet.
+
+There is no [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
+in front. It would block calendar apps, which cannot sign in, from the private
+calendar link, and double the approval step PitStop already has.
 
 ## Limits
 
 - Only `google` and `oidc` sign-in are accepted. `dev` and `mock` ask for no
   password.
 - One web container, with no scaling out.
+- Terraform does not see changes made in the dashboard to the deployment or the
+  container application. If the application was deleted there, `plan` says so.
 - Cloudflare may restart a container at any time, for example for host upkeep.
-- Before `ENABLE_BOTS`, stop the bot wherever else it runs, or both will answer.
-- Before `ENABLE_SWEEP`, turn off the GitHub Actions schedule. The sweep must
+- Before `enable_bots`, stop the bot wherever else it runs, or both will answer.
+- Before `enable_sweep`, turn off the GitHub Actions schedule. The sweep must
   finish within 15 minutes, the longest a scheduled run may take.
-- `DOMAIN` must be in a zone on the same Cloudflare account.
+- `domain` must be in a zone on the same Cloudflare account.
 
 ## What has not been tried
 
 No Cloudflare account was available. What did run, on one machine:
 
-- `./run.sh validate`: types, tests, and a bundle with `--dry-run`, signed out.
-- The Worker with a real PitStop container, using `wrangler dev` and Docker.
-  Cold start, redirects, cookies and static files worked, and five requests at
-  once shared one start. The sign-in callback was `https` with the right host
-  even when the visitor sent forged headers. A killed container was replaced on
-  the next request, and a new version of the Worker replaced the running one.
-  The schedule started the bot and the sweep, and a failing sweep was reported.
+- `./run.sh validate`: types, tests, the bundle, formatting, schema checks and
+  Terraform's tests against mocked providers
+- `run.sh` with the real providers against a stand-in for Cloudflare's API,
+  written from the API reference: secrets, first deployment, a second one that
+  changed nothing, a new image, a changed secret, bots and sweep on and off, a
+  custom domain, a missing secret, and destroy, also when a step was refused or
+  the state was lost, and a change of `app_name`. State went through the S3 backend to a stand-in too
+- Wrangler 4.177 against the same stand-in, to compare. The schedule, the
+  address, the image preparation and the exported class were the same. The
+  application request names the script and class, where Wrangler looks up the
+  namespace id. Both forms are in the API reference
+- the copy of an image, into a local registry
+- the Worker with a real PitStop container, using `wrangler dev` and Docker. It
+  started from the `IMAGE` setting, with secrets from a local Secrets Store. The
+  schedule started the bot, and a new version replaced the running web container.
+  The code that starts and replaces a container was reworked after that, and has
+  since run only in the unit tests
 
-Still unproven:
+The stand-in only knows what the documentation says. Still unproven:
 
-- `deploy`, `secrets`, `status`, `destroy` and rollback against Cloudflare
-- the `linux/amd64` build and the copy into Cloudflare's registry. The local
-  run used an ARM image
+- anything against Cloudflare itself. The first thing to watch is whether it
+  starts an image that was passed as a setting: the documentation says to take
+  the reference from `ctx.container.images`, which holds the same string, and
+  Terraform cannot fill that map
+- whether creating a version and then deploying it creates the container class.
+  Wrangler does both in one request. Its messages say that deploying a version is
+  what creates the class, but it refuses to upload a version without an image map
+  before the container application exists, which is what Terraform does the first
+  time
+- whether a second `plan` is empty. That depends on what the real API sends back
+- the token permissions, Wrangler's sign-in lent to Terraform, and R2 for state
 - the bot staying up for days on the five-minute schedule, and stopping after it
   is turned off
 - a custom domain, real cold start times, memory use, and the bill
@@ -190,4 +300,6 @@ Still unproven:
 [scheduled containers](https://developers.cloudflare.com/containers/examples/cron/),
 [limits](https://developers.cloudflare.com/containers/platform/limits/),
 [cron triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/),
-[Wrangler configuration](https://developers.cloudflare.com/workers/wrangler/configuration/)
+[Workers and Terraform](https://developers.cloudflare.com/workers/platform/infrastructure-as-code/),
+[class exports](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/),
+[`ctx.exports`](https://developers.cloudflare.com/workers/runtime-apis/context/)

@@ -1,12 +1,14 @@
-"""What the self-hosted scripts refuse to do.
+"""What the self-hosted scripts do around Terraform.
 
-`plan` checks the settings before it asks Docker for anything, so these need
-the Compose plugin but no running daemon. Nothing is started.
+The rules about the settings themselves are tested in Terraform, by `run.sh
+validate`. Here `terraform` and `docker` are stand-ins that only record what
+they were asked, so nothing is started and neither has to be installed.
 """
 
 import json
 import os
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
@@ -14,20 +16,35 @@ import pytest
 
 INFRA = Path(__file__).resolve().parent.parent / "infra"
 SELFHOSTED = INFRA / "selfhosted"
-GOOD = {
-    "SESSION_SECRET": "a1b2", "DATABASE_URI": "postgresql://u:p@db.example/x",
-    "ADMIN_EMAIL": "admin@demo.example", "OIDC_CLIENT_ID": "id", "OIDC_CLIENT_SECRET": "s3cret",
-}
+PRIVATE = ("settings.tfvars", "*.tfstate*", ".terraform")
 
-
-def _has_compose() -> bool:
-    if not shutil.which("docker"):
-        return False
-    return subprocess.run(["docker", "compose", "version"], check=False,
-                          capture_output=True).returncode == 0
-
-
-needs_compose = pytest.mark.skipif(not _has_compose(), reason="Docker Compose is not installed")
+# FAKE_EVAL holds the answers `terraform console` gives, one "question=answer"
+# to a line.
+FAKE_TERRAFORM = r'''#!/usr/bin/env bash
+echo "terraform $*" >> "$CALLS"
+for arg in "$@"; do
+  case $arg in -var-file=*environment.tfvars.json)
+    cp -p "${arg#-var-file=}" "$CALLS.json" ;;
+  esac
+done
+case $1 in
+  console)
+    [ -z "${FAKE_ERROR:-}" ] || { printf '%s\n' "$FAKE_ERROR" >&2; exit 0; }
+    read -r question
+    printf '%s\n' "$FAKE_EVAL" | sed -n "s/^$question=//p" ;;
+  apply)
+    case "$*" in *-target*) exit "${FAKE_FIRST_APPLY:-0}" ;; esac ;;
+esac
+'''
+FAKE_DOCKER = r'''#!/usr/bin/env bash
+echo "docker $*" >> "$CALLS"
+case "$*" in
+  *ExitCode*) echo "${FAKE_MIGRATION:-0}" ;;
+  *label=pitstop.stack=*) printf "${FAKE_LEFT:-}" ;;
+  *StartedAt*) if [ -n "${FAKE_LOOP:-}" ]; then echo "$RANDOM$RANDOM running"; else echo "${FAKE_STATE:-then running}"; fi ;;
+  logs*) echo 'failed for user "postgres.demoref"' ;;
+esac
+'''
 
 
 def _env(**extra):
@@ -36,95 +53,144 @@ def _env(**extra):
 
 @pytest.fixture
 def run(tmp_path):
-    def _run(goal, **settings):
-        env_file = tmp_path / "settings"
-        env_file.write_text("".join(f"{k}={v}\n" for k, v in settings.items()), encoding="utf-8")
-        done = subprocess.run(["bash", str(SELFHOSTED / "run.sh"), goal], check=False,
-                              capture_output=True, text=True, env=_env(ENV_FILE=str(env_file)))
-        return done.returncode, done.stdout + done.stderr
+    """Runs a goal in a copy of the target. Returns (code, output, calls made)."""
+    home, tools, calls = tmp_path / "home", tmp_path / "tools", tmp_path / "calls"
+    shutil.copytree(SELFHOSTED, home, ignore=shutil.ignore_patterns(*PRIVATE))
+    (home / "settings.tfvars").touch()
+    tools.mkdir()
+    for name, text in (("terraform", FAKE_TERRAFORM), ("docker", FAKE_DOCKER),
+                       ("sleep", "#!/usr/bin/env bash\n")):
+        (tools / name).write_text(text, encoding="utf-8")
+        (tools / name).chmod(0o755)
+
+    def _run(goal, answers=None, **env):
+        answers = {"local.name": "demo-test", "var.image": "demo:1",
+                   "var.docker_host": "unix:///nowhere", **(answers or {})}
+        calls.write_text("", encoding="utf-8")
+        done = subprocess.run(
+            ["bash", str(home / "run.sh"), goal], check=False, capture_output=True, text=True,
+            stdin=subprocess.DEVNULL,
+            env={**_env(CALLS=str(calls), **env), "PATH": f"{tools}:{os.environ['PATH']}",
+                 "FAKE_EVAL": "\n".join(f"{k}={v}" for k, v in answers.items())})
+        return done.returncode, done.stdout + done.stderr, calls.read_text(encoding="utf-8")
+    _run.home, _run.calls = home, calls
     return _run
 
 
-@needs_compose
-@pytest.mark.parametrize("mode", ["dev", "mock", "DEV", "' Mock '"])
-@pytest.mark.parametrize("goal", ["plan", "deploy", "output"])
-def test_sign_in_without_a_password_is_refused_on_a_public_name(run, mode, goal):
-    code, out = run(goal, **{**GOOD, "AUTH_MODE": mode, "DOMAIN": "pitstop.example.com"})
+def test_an_exported_setting_wins_and_stays_off_the_command_line(run):
+    awkward = 'a"b\\c ${d}'
+    code, out, calls = run("plan", SESSION_SECRET=awkward, HTTP_PORT="9000", DOMAIN="", ADMIN_EMAIL=" ")
+    assert code == 0, out
+    settings = Path(f"{run.calls}.json")
+    assert json.loads(settings.read_text(encoding="utf-8")) == {
+        "session_secret": awkward, "http_port": "9000"}
+    assert stat.S_IMODE(settings.stat().st_mode) == 0o600
+    # Read last, or the file would win.
+    plan = next(line for line in calls.splitlines() if line.startswith("terraform plan"))
+    assert plan.index("settings.tfvars") < plan.index("environment.tfvars.json")
+    assert awkward not in calls
+
+
+@pytest.mark.parametrize("goal", ["plan", "deploy", "destroy"])
+def test_a_wrong_setting_stops_everything_and_its_line_is_not_shown(run, goal):
+    """Terraform quotes the line a wrong value is on, secrets and all."""
+    error = ('\x1b[31m│\x1b[0m \x1b[1mError: Invalid value\x1b[0m\n'
+             '\x1b[31m│\x1b[0m \x1b[0m  12: session_secret = \x1b[4ms3cret\x1b[0m\n'
+             '\x1b[31m│\x1b[0m auth_mode must be google')
+    code, out, calls = run(goal, FAKE_ERROR=error, CONFIRM="selfhosted")
     assert code != 0
-    assert "no password" in out
+    assert "auth_mode must be google" in out
+    assert "s3cret" not in out
+    assert "docker" not in calls and "apply" not in calls and "terraform destroy" not in calls
 
 
-@needs_compose
-@pytest.mark.parametrize("change, names", [
-    ({"SESSION_SECRET": ""}, ["SESSION_SECRET"]),
-    ({"DATABASE_URI": ""}, ["DATABASE_URI"]),
-    ({"AUTH_MODE": "", "ADMIN_EMAIL": ""}, ["ADMIN_EMAIL"]),
-    ({"ENABLE_BOTS": "true"}, ["DISCORD_BOT_TOKEN", "GROQ_API_KEY"]),
-    ({"ENABLE_SWEEP": "true"}, ["DISCORD_BOT_TOKEN", "DISCORD_CHANNEL_ID"]),
-    ({"ENABLE_SWEEP": "true", "CRON_NOTIFY_PLATFORM": "telegram"},
-     ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]),
-    ({"CRON_NOTIFY_PLATFORM": "email"}, ["CRON_NOTIFY_PLATFORM"]),
-    ({"ENABLE_POSTGRES": "true", "DATABASE_URI": ""}, ["POSTGRES_PASSWORD"]),
-    ({"ENABLE_POSTGRES": "true", "POSTGRES_PASSWORD": "abc"}, ["DATABASE_URI and ENABLE_POSTGRES"]),
-    ({"DOMAIN": "https://pitstop.example.com"}, ["DOMAIN"]),
-    ({"ENABLE_BOTS": "maybe"}, ["ENABLE_BOTS"]),
-    ({"ENABLE_WEB": "false"}, ["nothing is enabled"]),
-])
-def test_plan_names_what_is_wrong_and_never_the_values(run, change, names):
-    code, out = run("plan", **{**GOOD, **change})
+@pytest.mark.parametrize("goal", ["plan", "deploy"])
+def test_missing_settings_are_reported_before_docker_is_asked(run, goal):
+    code, out, calls = run(goal, {'join("; ", local.problems)': "missing: session_secret"})
     assert code != 0
-    for name in names:
-        assert name in out
-    assert "s3cret" not in out and "u:p@" not in out
+    assert "missing: session_secret" in out
+    assert "docker" not in calls
 
 
-@needs_compose
-def test_the_address_and_processes_follow_the_settings(run):
-    assert run("output", DOMAIN="Pitstop.Example.com", ENABLE_BOTS="true") == (0, (
-        'web_url = "https://pitstop.example.com"\n'
-        'target = "selfhosted"\n'
-        'enabled_processes = ["web", "bots"]\n'))
-    assert 'web_url = "http://localhost:9000"' in run("output", HTTP_PORT="9000", AUTH_MODE="dev")[1]
+def test_a_stack_with_settings_missing_can_still_be_removed(run):
+    problem = {'join("; ", local.problems)': "missing: session_secret"}
+    code, _, calls = run("destroy", problem, CONFIRM="selfhosted")
+    assert code == 0
+    assert "terraform destroy" in calls
+    assert "volume" not in calls
+    assert "docker volume rm --force demo-test_postgres_data demo-test_caddy_data" in run(
+        "destroy", CONFIRM="selfhosted", DELETE_DATA="yes")[2]
 
 
-@needs_compose
-def test_the_sweep_is_told_where_to_send_reminders(tmp_path):
-    env_file = tmp_path / "settings"
-    env_file.write_text("CRON_NOTIFY_PLATFORM=telegram\nCRON_NOTIFY_CHAT_ID=42\n"
-                        "TELEGRAM_BOT_TOKEN=t\nTELEGRAM_CHAT_ID=43\n", encoding="utf-8")
-    done = subprocess.run(
-        ["docker", "compose", "--env-file", str(env_file), "-f",
-         str(SELFHOSTED / "docker-compose.yml"), "--profile", "sweep", "config", "--format", "json"],
-        check=True, capture_output=True, text=True, env=_env())
-    sweep = json.loads(done.stdout)["services"]["sweep"]["environment"]
-    assert (sweep["CRON_NOTIFY_PLATFORM"], sweep["CRON_NOTIFY_CHAT_ID"]) == ("telegram", "42")
-    assert (sweep["TELEGRAM_BOT_TOKEN"], sweep["TELEGRAM_CHAT_ID"]) == ("t", "43")
+def test_destroy_does_not_claim_what_a_lost_state_file_hides(run):
+    code, out, calls = run("destroy", CONFIRM="selfhosted", DELETE_DATA="yes", FAKE_LEFT="abc123")
+    assert code != 0
+    assert "still there" in out and "Removed" not in out
+    assert "volume rm" not in calls
+
+
+def test_each_stack_has_its_own_state(run):
+    """Sharing one, a second name would replace the first stack."""
+    for goal in ("plan", "deploy", "destroy", "output"):
+        calls = run(goal, {"local.name": "demo-staging"}, CONFIRM="selfhosted")[2]
+        used = [line for line in calls.splitlines()
+                if line.split()[1] in ("plan", "apply", "destroy", "output") and "docker" != line.split()[0]]
+        assert used and all(f"-state={run.home}/demo-staging.tfstate" in line for line in used)
+
+
+def test_destroy_asks_first(run):
+    code, _, calls = run("destroy")
+    assert code != 0
+    assert calls == ""
+
+
+def test_a_failed_migration_leaves_the_running_version_alone(run):
+    postgres = {"var.enable_postgres": "true", "var.enable_web": "true"}
+    code, _, calls = run("deploy", postgres)
+    assert code == 0
+    applies = [line for line in calls.splitlines() if line.startswith("terraform apply")]
+    assert ["-target=docker_container.migrate[0]" in line for line in applies] == [True, False]
+    assert "-replace" not in calls
+
+    code, out, calls = run("deploy", postgres, FAKE_MIGRATION="1", FAKE_FIRST_APPLY="1", FAKE_LEFT="abc123")
+    assert code != 0
+    assert "demoref" in out                        # the reason, from its log
+    assert calls.count("terraform apply") == 1
+    assert "--pids-limit 200 abc123" in calls      # Postgres may be new
+    assert "-replace=docker_container.migrate[0]" in calls
 
 
 @pytest.mark.parametrize("public", [False, True])
-def test_a_crashing_worker_is_not_quoted_in_a_public_log(tmp_path, public):
-    """A stand-in docker: every process restarts, and its log names the database."""
-    (tmp_path / "docker").write_text('''#!/usr/bin/env bash
-case "$*" in
-  *"config --environment"*) env; cat "$ENV_FILE" ;;
-  *" ps -aq bots"*) echo id ;;
-  inspect*) echo "$RANDOM$RANDOM" ;;
-  *" logs "*) echo 'failed for user "postgres.demoref"' ;;
-esac
-''', encoding="utf-8")
-    (tmp_path / "sleep").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
-    for name in ("docker", "sleep"):
-        (tmp_path / name).chmod(0o755)
-    env_file = tmp_path / "settings"
-    env_file.write_text("IMAGE=demo:1\nENABLE_WEB=false\nENABLE_BOTS=true\nDATABASE_URI=x\n"
-                        "DISCORD_BOT_TOKEN=x\nGROQ_API_KEY=x\n", encoding="utf-8")
-    env = _env(ENV_FILE=str(env_file), **({"PUBLIC_LOG": "1"} if public else {}))
-    env["PATH"] = f"{tmp_path}:{env['PATH']}"
-    done = subprocess.run(["bash", str(SELFHOSTED / "run.sh"), "deploy"], check=False,
-                          capture_output=True, text=True, env=env)
-    assert done.returncode != 0
-    assert "keeps exiting" in done.stderr
-    assert ("demoref" in done.stdout + done.stderr) is not public
+@pytest.mark.parametrize("trouble", [{"FAKE_LOOP": "1"}, {"FAKE_STATE": "then restarting"}])
+def test_a_crashing_worker_fails_the_deploy_and_is_not_quoted_in_a_public_log(run, trouble, public):
+    code, out, _ = run("deploy", {"var.enable_bots": "true"}, **trouble,
+                       **({"PUBLIC_LOG": "1"} if public else {}))
+    assert code != 0
+    assert "keeps exiting" in out
+    assert ("demoref" in out) is not public
+
+
+def test_only_a_local_image_is_built(run):
+    assert "docker pull demo:1" in run("deploy")[2]
+    code, out, calls = run("deploy", {"var.image": "demo:local"})
+    assert code != 0 and "not a full checkout" in out
+    assert "docker pull" not in calls and "apply" not in calls
+
+
+def test_the_data_cannot_be_lost_by_terraform():
+    code = "".join(path.read_text(encoding="utf-8") for path in SELFHOSTED.glob("*.tf"))
+    # A volume it managed would go with `terraform destroy`.
+    assert 'resource "docker_volume"' not in code
+    # With this, `terraform init` copies the state onto itself and empties it.
+    assert 'backend "local"' not in code
+
+
+def test_every_setting_is_in_the_example():
+    def names(path, start):
+        lines = (SELFHOSTED / path).read_text(encoding="utf-8").splitlines()
+        return {line.split()[start].strip('"') for line in lines
+                if (line.startswith("variable ") if start else line[:1].islower())}
+    assert names("settings.tfvars.example", 0) == names("variables.tf", 1)
 
 
 def test_the_makefile_only_accepts_the_three_targets():
@@ -150,11 +216,15 @@ def test_destroy_does_nothing_until_the_target_is_typed():
 def server(tmp_path):
     """A server directory, and an upload whose run.sh only records its call."""
     upload, home = tmp_path / "upload", tmp_path / "home"
-    shutil.copytree(SELFHOSTED, upload, ignore=shutil.ignore_patterns(".env"))
+    shutil.copytree(SELFHOSTED, upload, ignore=shutil.ignore_patterns(*PRIVATE))
     home.mkdir()
-    (home / ".env").write_text("SESSION_SECRET=keep\nIMAGE=old:1\nDOMAIN=a.example\n", encoding="utf-8")
+    (home / "settings.tfvars").write_text(
+        'session_secret = "keep"\nimage          = "old:1"\ndomain = "a.example"\n', encoding="utf-8")
+    (home / "terraform.tfstate").write_text("the state", encoding="utf-8")
+    (home / "gone.tf").write_text("# from an older version", encoding="utf-8")
     (upload / "run.sh").write_text(
-        'echo "ran $1 $IMAGE $ENV_FILE public=$PUBLIC_LOG"; exit "${FAKE_EXIT:-0}"\n', encoding="utf-8")
+        'echo "ran $1 in $(dirname "$0") $IMAGE $SETTINGS_DIR public=$PUBLIC_LOG"\n'
+        'exit "${FAKE_EXIT:-0}"\n', encoding="utf-8")
 
     def _run(action, image="ghcr.io/demo/app:abc", path=home, **env):
         done = subprocess.run(["bash", str(upload / "remote.sh"), action, image, str(path)],
@@ -167,22 +237,29 @@ def test_a_remote_deploy_changes_only_the_image(server):
     run_remote, home = server
     code, out = run_remote("deploy")
     assert code == 0
-    assert f"ran deploy ghcr.io/demo/app:abc {home}/.env public=1" in out
+    assert f"ran deploy in {home} ghcr.io/demo/app:abc {home} public=1" in out
     assert "old:1" in out                          # what to go back to
-    assert sorted((home / ".env").read_text(encoding="utf-8").splitlines()) == [
-        "DOMAIN=a.example", "IMAGE=ghcr.io/demo/app:abc", "SESSION_SECRET=keep"]
+    assert (home / "settings.tfvars").read_text(encoding="utf-8").splitlines() == [
+        'session_secret = "keep"', 'domain = "a.example"', 'image = "ghcr.io/demo/app:abc"']
+    assert stat.S_IMODE((home / "settings.tfvars").stat().st_mode) == 0o600
+    assert (home / "terraform.tfstate").read_text(encoding="utf-8") == "the state"
+    assert not (home / "gone.tf").exists()
+    assert {"main.tf", "containers.tf", "Caddyfile", ".terraform.lock.hcl"} <= {
+        path.name for path in home.iterdir()}
 
 
 def test_a_failed_remote_deploy_keeps_the_last_good_image(server):
     run_remote, home = server
     assert run_remote("deploy", FAKE_EXIT="1")[0] != 0
-    assert "IMAGE=old:1" in (home / ".env").read_text(encoding="utf-8")
+    assert '"old:1"' in (home / "settings.tfvars").read_text(encoding="utf-8")
 
 
 def test_a_remote_plan_leaves_the_server_alone(server):
     run_remote, home = server
-    assert run_remote("plan")[0] == 0
-    assert [p.name for p in home.iterdir()] == [".env"]
+    code, out = run_remote("plan")
+    assert code == 0 and f"{home} public=1" in out
+    assert sorted(path.name for path in home.iterdir()) == [
+        "gone.tf", "settings.tfvars", "terraform.tfstate"]
 
 
 def test_a_remote_run_refuses_odd_arguments(server, tmp_path):

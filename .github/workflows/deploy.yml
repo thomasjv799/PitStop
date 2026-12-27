@@ -77,10 +77,10 @@ jobs:
           case "$TARGET" in
             # This machine is thrown away afterwards. Terraform state kept on
             # it would be lost, and the next run would build a second copy of
-            # everything, so remote state is not optional here. Cloudflare keeps
-            # no state file.
+            # everything, so remote state is not optional here. A
+            # self-hosted server keeps its own.
             aws) needed="AWS_ROLE_ARN AWS_REGION TF_BACKEND_HCL" ;;
-            cloudflare) needed="CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID" ;;
+            cloudflare) needed="CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID TF_BACKEND_HCL" ;;
             selfhosted) needed="SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS" ;;
           esac
           missing=""
@@ -124,7 +124,7 @@ jobs:
         with:
           node-version: 24
 
-      - if: inputs.target == 'aws'
+      - if: inputs.target != 'selfhosted'
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_wrapper: false
@@ -150,19 +150,16 @@ jobs:
           ENABLE_EMAIL: ${{ vars.ENABLE_EMAIL }}
           AWS_REGION: ${{ vars.AWS_REGION }}
           CPU_ARCHITECTURE: ${{ vars.CPU_ARCHITECTURE }}
-          WORKERS_SUBDOMAIN: ${{ vars.WORKERS_SUBDOMAIN }}
         run: |
-          if [ "$TARGET" = aws ]; then
-            # Where the state lives, in Terraform's backend format.
-            (umask 077; printf '%s\n' "$TF_BACKEND_HCL" > "$RUNNER_TEMP/backend.hcl")
-            export TF_BACKEND_CONFIG="$RUNNER_TEMP/backend.hcl"
-          fi
+          # Where the state lives, in Terraform's backend format.
+          (umask 077; printf '%s\n' "$TF_BACKEND_HCL" > "$RUNNER_TEMP/backend.hcl")
+          export TF_BACKEND_CONFIG="$RUNNER_TEMP/backend.hcl"
           # The application's own secrets are kept by each target and are not
           # needed here. Each setting goes in under its own name and as TF_VAR_<name>. A
           # blank one has to be absent, or it would replace the default.
           for name in APP_NAME ENVIRONMENT DOMAIN IMAGE AUTH_MODE ADMIN_EMAIL \
               OIDC_ISSUER OIDC_PROVIDER_NAME ENABLE_WEB ENABLE_BOTS ENABLE_SWEEP \
-              ENABLE_EMAIL AWS_REGION CPU_ARCHITECTURE WORKERS_SUBDOMAIN; do
+              ENABLE_EMAIL AWS_REGION CPU_ARCHITECTURE; do
             if [ -n "${!name}" ]; then
               export "TF_VAR_${name,,}=${!name}"
             else
@@ -172,8 +169,8 @@ jobs:
           make -C infra init TARGET="$TARGET"
           make -C infra "$ACTION" TARGET="$TARGET"
 
-      # The server keeps its own settings and secrets. All this sends is the
-      # compose files and the name of the image.
+      # The server keeps its own settings, secrets and state. All this sends is the
+      # Terraform files and the name of the image.
       - name: Run it (over SSH)
         if: inputs.target == 'selfhosted'
         env:
@@ -192,7 +189,7 @@ jobs:
           remote='work=$(mktemp -d) && tar -xf - -C "$work" && bash "$work/remote.sh"'
           remote="$remote $(printf '%q ' "$ACTION" "$IMAGE" "$DEPLOY_PATH")"
           remote="$remote; code=\$?; rm -rf \"\$work\"; exit \$code"
-          tar -C infra/selfhosted --exclude=.env -cf - . |
+          tar -C infra/selfhosted --exclude=.terraform --exclude='*.tfstate*' --exclude=settings.tfvars -cf - . |
             ssh -i "$RUNNER_TEMP/key" -p "$SSH_PORT" \
               -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
