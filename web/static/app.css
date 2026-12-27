@@ -312,7 +312,8 @@ td > .doc:focus-visible { outline-offset: -3px; }
   order: 1; width: 100%; padding-top: .4rem; border-top: 1px solid var(--line-strong);
   font-size: var(--fs-xs); line-height: 1rem; text-align: center; color: var(--text-muted);
 }
-@container (max-width: 42rem) {
+/* Narrower than this, amounts over a lakh in neighbouring months would touch. */
+@container (max-width: 54rem) {
   .monthbars { grid-template-columns: none; gap: .3rem; }
   .monthbars li { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr) 5.5rem; min-height: 1.25rem; }
   .monthbars .m-label { order: -1; padding: 0; border: 0; text-align: left; }
@@ -333,7 +334,7 @@ td > .doc:focus-visible { outline-offset: -3px; }
 .costrow .cr-amount { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 
 .cost-when { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
-.costs-years { max-width: 100%; overflow-x: auto; }
+.costs-years { flex-wrap: wrap; }   /* every year stays in sight, the chosen one included */
 .costs-setup p + p, .costs-setup pre + p { margin-top: var(--sp-4); }
 .costs-command {
   max-width: 40rem; margin: var(--sp-4) auto 0; padding: var(--sp-3) var(--sp-4); text-align: left;
