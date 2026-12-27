@@ -66,8 +66,6 @@ _PINNED = {
 SECRET_METHODS = ("client_secret_basic", "client_secret_post")
 METHODS = ("none", *SECRET_METHODS)
 
-# Letters, says Unicode, that draw nothing.
-_BLANK = "\u115f\u1160\u3164\uffa0\u034f\u17b4\u17b5"
 _LOOPBACK = ("localhost", "127.0.0.1", "::1")
 _HOST = re.compile(r"(?=.{1,253}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
 _URI_MAX, _HOST_MAX, _URIS_MAX, _NAME_MAX, _ID_MAX = 500, 100, 12, 60, 1000
@@ -139,12 +137,15 @@ def _same(uri: str, own: str) -> bool:
 
 
 def clean_name(value: Any) -> str:
-    """A name that stays inside the quotation marks it is shown in: letters,
-    digits, accents and simple punctuation, and nothing that is invisible."""
-    text = "".join(c if (unicodedata.category(c)[0] in "LMN" and c not in _BLANK)
-                   or c in "-_.,:+&/()" else " "
-                   for c in value) if isinstance(value, str) else ""
-    return " ".join(text.split())[:_NAME_MAX].strip()
+    """A name that stays inside the quotation marks it is shown in.
+
+    Plain letters, digits and a little punctuation. Accents come off, and
+    other scripts go: Unicode has letters that look like quotation marks, and
+    some that look like nothing. The address beside it is what counts."""
+    text = unicodedata.normalize("NFKD", value) if isinstance(value, str) else ""
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    text = " ".join(re.sub(r"[^A-Za-z0-9_.,:+&/()-]", " ", text).split())[:_NAME_MAX].strip()
+    return text if re.search("[A-Za-z0-9]", text) else ""
 
 
 # ── documents ────────────────────────────────────────────────────────────
@@ -164,10 +165,11 @@ def _site(client_id: str) -> str:
 def _public_address(host: str) -> str:
     """An address of `host` on the public internet. All of them have to be, or
     a name could point at something inside our own network."""
+    asked = _lookups.submit(socket.getaddrinfo, host, 443, type=socket.SOCK_STREAM)
     try:
-        asked = _lookups.submit(socket.getaddrinfo, host, 443, type=socket.SOCK_STREAM)
         found = {info[4][0] for info in asked.result(_LOOKUP_SECONDS)}
     except (OSError, UnicodeError, TimeoutError):
+        asked.cancel()      # if it has not begun, leave its place to another
         raise Refused(f"{host} could not be found.") from None
     for text in found:
         address = ipaddress.ip_address(text.partition("%")[0])

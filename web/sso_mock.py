@@ -84,7 +84,9 @@ def begin(request: Request, email: str = "") -> RedirectResponse:
     flow = {"state": secrets.token_urlsafe(24), "nonce": secrets.token_urlsafe(24)}
     request.session.pop(IDENTITY_KEY, None)
     # The address travels in the session: URLs end up in access logs.
-    request.session[FLOW_KEY] = {**flow, "hint": email.strip()[:service.EMAIL_MAX]}
+    # Only plain characters: the others take six bytes each in a cookie of 4 KB.
+    hint = email.strip()[:service.EMAIL_MAX]
+    request.session[FLOW_KEY] = {**flow, "hint": hint if hint.isascii() else ""}
     return _see_other("/sso/mock", **flow)
 
 

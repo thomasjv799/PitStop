@@ -313,7 +313,11 @@ def test_an_app_is_known_by_its_document(signed_in, documents):
 @pytest.mark.parametrize("name, shown", [
     ("Claude”? Checked by PitStop. “Claude", "Claude Checked by PitStop. Claude"),
     ("\u3164", "Unnamed app"), ("  ", "Unnamed app"), ("\ud800", "Unnamed app"), (5, "Unnamed app"),
-    ("Café-बिल (2.0)", "Café-बिल (2.0)"), ("x" * 500, "x" * 60),
+    ("Café बिल (2.0)", "Cafe (2.0)"), ("x" * 500, "x" * 60),
+    # Letters that look like closing quotation marks and a question mark.
+    ("Claude\u02ee\u0294 Checked by PitStop. \u02baClaude", "Claude Checked by PitStop. Claude"),
+    ("\ufe0f", "Unnamed app"), ("\U000e0100", "Unnamed app"), ("Claude" + "\u20dd" * 54, "Claude"),
+    ("...", "Unnamed app"), ("Gemini CLI MCP Client", "Gemini CLI MCP Client"),
 ])
 def test_a_name_stays_in_its_quotation_marks(name, shown):
     r = oauth_clients.register({"client_name": name, "redirect_uris": ["https://a.example/"]})
