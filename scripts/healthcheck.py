@@ -14,7 +14,8 @@ from pathlib import Path
 from urllib.request import urlopen
 
 URL = "http://127.0.0.1:8000/healthz"
-# "degraded" is a running app that has told us it has no database.
+# "degraded" is a running app that has told us it cannot use its database.
+# Restarting it would not help, so it passes.
 SERVING = ("ok", "degraded")
 
 

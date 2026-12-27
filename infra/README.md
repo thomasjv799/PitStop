@@ -61,7 +61,8 @@ Postgres. Move that data first; its README says how.)
    of the bots would both answer every message.
 2. Give it the same `SESSION_SECRET` and nobody has to sign in again.
 3. Open its `web_url` and check that `/healthz` says `"status":"ok"`. The status
-   code is 200 even when it is misconfigured, so read the body.
+   code is 200 even when it is misconfigured or cannot log in to the database,
+   so read the body.
 4. Add the new `https://<domain>/auth/callback` to the sign-in provider and
    leave the old one there.
 5. Turn the bots and the sweep off on the old target, then on for the new one.
