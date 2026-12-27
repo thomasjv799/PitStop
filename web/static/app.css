@@ -764,6 +764,19 @@ td > .doc:focus-visible { outline-offset: -3px; }
 .calendar .sub + .sub, .steps + .sub { margin-top: var(--sp-3); }
 .calendar .sub:has(+ .sub) { margin-bottom: 0; }
 /* iOS zooms in on a focused field under 16px, and Copy may focus this one. */
+/* ── connecting an assistant ──────────────────────────────────────────── */
+
+.connection { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+.connection form { flex: none; margin: 0; }
+.codeline { margin: 0; overflow-wrap: anywhere; }
+.allow { border: 1px solid var(--line-strong); border-radius: var(--r-md); }
+.allow-row { display: flex; align-items: flex-start; gap: var(--sp-3); margin: 0; padding: var(--sp-3) var(--sp-4); }
+.allow-row + .allow-row { border-top: 1px solid var(--line); }
+.allow-row > span { flex: 1; min-width: 0; }
+.allow-row .hint { display: block; }
+.allow-row .icon, .allow-row input { flex: none; width: 1.125rem; height: 1.125rem; margin: .2rem 0 0; }
+.gatecard .linknote, .gatecard form > .hint { margin: 0; }
+
 @media (pointer: coarse) { .copyrow .input { font-size: 1rem; } }
 @media (max-width: 40em) {
   .calendar-part { padding-inline: var(--sp-4); }

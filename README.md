@@ -75,6 +75,7 @@ between them.
 | `/admin/users` | Approve sign-ins, and manage who receives reminder emails |
 | `/costs` | What renewals cost: a year at a time, by month, document and vehicle |
 | `/calendar` | A private link that puts every expiry in your own calendar app ([notes](docs/calendar.md)) |
+| `/connections` | Connect Claude, choose what it may do, and disconnect it ([notes](docs/mcp.md)) |
 | `/fleet.csv` | The fleet as a spreadsheet, from **Download CSV** on the fleet page |
 
 **How urgency reads.** A document more than `WEB_SOON_DAYS` (default 30) away
@@ -142,7 +143,7 @@ cron/
   reminder_sweep.py    Daily sweep — fires reminders, deduplicates via reminder_log
 db/
   client.py            psycopg2 helpers; connection pool; the only writer
-  migrations/          001-010, applied by hand
+  migrations/          001-011, applied by hand
 web/
   app.py               FastAPI routes — pages, actions, admin
   auth.py              Google sign-in and the approval gate

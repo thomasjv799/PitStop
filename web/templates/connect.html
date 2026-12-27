@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_mark.html" import mark %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ "Could not connect" if problem else "Connect " ~ client }} · PitStop{% endblock %}
+
+{# The one question behind every connected assistant. It says who is asking,
+   where the answer goes, and exactly what a yes allows. #}
+{% block body %}
+<main class="gate">
+  <div class="card gatecard">
+    <div class="brand">{{ mark(28) }}PitStop</div>
+    {% if problem %}
+    <h1>Could not connect</h1>
+    <p class="gatelead">{{ problem }}</p>
+    <a class="btn btn-block" href="/">Go to PitStop</a>
+    {% else %}
+    <h1>Connect {{ client }}?</h1>
+    <p class="gatelead">It will act as you, <b>{{ user.email or user.name }}</b>.</p>
+
+    <form method="post" action="/oauth/authorize">
+      <input type="hidden" name="ticket" value="{{ ticket }}">
+      <div class="allow">
+        <p class="allow-row">{{ icon("check", 18) }}<span><b>See your fleet</b><span class="hint">Vehicles, owners,
+          policy and permit numbers, expiry dates, reminders and costs.</span></span></p>
+        {% if offer_write %}
+        <label class="allow-row"><input type="checkbox" name="changes" value="1"><span><b>Make changes too</b><span class="hint">Renew
+          documents, pause or resume reminders, and add costs.</span></span></label>
+        {% endif %}
+      </div>
+      <p class="hint">It can never delete or archive a vehicle, or manage people.</p>
+      {% if local %}
+      <p class="linknote">{{ icon("warning", 17) }}<span>The answer goes to a program on this computer
+        ({{ host }}). Only allow this if you just started it from {{ client }}.</span></p>
+      {% else %}
+      <p class="linknote">{{ icon("external", 17) }}<span>You will go back to {{ host }}.</span></p>
+      {% endif %}
+      <div class="gateacts">
+        <button class="btn btn-primary" type="submit" name="decision" value="allow">Allow</button>
+        <button class="btn" type="submit" name="decision" value="cancel">Cancel</button>
+      </div>
+    </form>
+    <p class="gatenote">You can disconnect it at any time on the Connections page.</p>
+    {% endif %}
+  </div>
+</main>
+{% endblock %}

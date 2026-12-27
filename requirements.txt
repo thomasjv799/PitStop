@@ -18,3 +18,4 @@ python-multipart
 pytest
 pytest-mock
 requests-mock
+mcp>=2.4.1,<3

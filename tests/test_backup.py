@@ -20,6 +20,8 @@ TABLES = re.search(r'^TABLES="(.*)"', (ROOT / "backup/common.sh").read_text(), r
 NOT_BACKED_UP = {
     "chat_messages",    # the bots' short-term memory
     "chat_summary",
+    "mcp_connections",  # signing in again makes a new one
+    "mcp_keys",
     "ops.job_runs",     # shared run history, written by several projects
 }
 
