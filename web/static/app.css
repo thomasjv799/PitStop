@@ -776,6 +776,9 @@ td > .doc:focus-visible { outline-offset: -3px; }
 .allow-row .hint { display: block; }
 .allow-row .icon, .allow-row input { flex: none; width: 1.125rem; height: 1.125rem; margin: .2rem 0 0; }
 .gatecard .linknote, .gatecard form > .hint { margin: 0; }
+/* A stranger's address may be long. All of it has to be seen, and the buttons too. */
+.gatecard form { grid-template-columns: minmax(0, 1fr); }
+.linknote > span, .gatecard h1, .connection .sub { min-width: 0; overflow-wrap: anywhere; }
 
 @media (pointer: coarse) { .copyrow .input { font-size: 1rem; } }
 @media (max-width: 40em) {

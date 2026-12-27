@@ -203,12 +203,13 @@ def test_an_app_that_registered_goes_all_the_way(person, execute):  # noqa: F811
     execute("UPDATE mcp_keys SET expires_at = now() + interval '1 day' WHERE kind = 'refresh'")
     for _ in range(3):
         fresh = token(person, **again, **who).json()
-        assert "refresh_token" not in fresh and rpc(fresh, "tools/list").status_code == 200
+        assert fresh["refresh_token"] == keys["refresh_token"]
+        assert rpc(fresh, "tools/list").status_code == 200
     assert execute("SELECT expires_at > now() + interval '50 days' FROM mcp_keys "
                    "WHERE kind = 'refresh'") == [(True,)]
     assert renew(person, keys["refresh_token"]).json() == {"error": "invalid_grant"}   # not Claude's
     page = person.get("/connections").text
-    assert "Gem</h2>" in page and "Answers go to a.example" in page
+    assert "“Gem”</h2>" in page and "Answers go to a.example" in page
 
 
 def test_no_key_is_stored_in_the_clear(person, execute):  # noqa: F811

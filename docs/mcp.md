@@ -19,6 +19,7 @@ what the assistant may do. There is no token to copy.
 | Gemini app | On the web, for personal accounts in the US only, according to Google |
 | Gemini CLI, Antigravity | |
 | VS Code, Cursor, Zed, Copilot CLI, Perplexity, Mistral, Copilot Studio | |
+| Apps that run inside a web page, and anything else that speaks MCP over HTTP | |
 | Anything that only runs a command | `npx mcp-remote https://<your-app>/mcp` |
 
 Codex, Gemini CLI, Claude Code and mcp-remote have been signed in with for

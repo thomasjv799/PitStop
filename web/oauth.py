@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, Form, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from itsdangerous import BadSignature, URLSafeTimedSerializer
+from starlette.datastructures import Headers, MutableHeaders
 
 from db import client as db
 from db import connections
@@ -49,8 +50,9 @@ _PARAMS = ("response_type", "client_id", "redirect_uri", "code_challenge",
 # In the session while somebody signs in half way through connecting.
 FLOW_KEY = "connecting"
 _FLOW_LIFE = 15 * 60
-# The session is a cookie, and a browser drops one over 4 KB.
-_FLOW_MAX = 2000
+# As JSON. The session is a cookie, which makes this a third longer, and a
+# browser drops one over 4 KB, the sign-in under way with it.
+_FLOW_MAX = 1700
 _CONSENT_LIFE = 10 * 60
 _BODY_MAX = 8 * 1024
 
@@ -110,6 +112,43 @@ def server_metadata(request: Request):
     }
 
 
+class OpenToPages:
+    """Lets an app that runs inside a web page call these addresses (CORS).
+
+    Any page, because none of them looks at a cookie: what a page can do here
+    it could do from anywhere. The consent page is not among them."""
+
+    PATHS = ("/mcp", "/oauth/token", "/oauth/register", "/oauth/revoke",
+             "/.well-known/oauth-")
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith(self.PATHS):
+            await self.app(scope, receive, send)
+            return
+        asked = Headers(scope=scope)
+        if scope["method"] == "OPTIONS" and "access-control-request-method" in asked:
+            await Response(status_code=204, headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, POST, DELETE",
+                "Access-Control-Allow-Headers":
+                    "Authorization, Content-Type, Accept, Last-Event-ID, Mcp-Session-Id, "
+                    "Mcp-Protocol-Version, Mcp-Method, Mcp-Name",
+                "Access-Control-Max-Age": "3600"})(scope, receive, send)
+            return
+
+        async def answer(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["Access-Control-Allow-Origin"] = "*"
+                headers["Access-Control-Expose-Headers"] = "WWW-Authenticate, Mcp-Session-Id"
+            await send(message)
+
+        await self.app(scope, receive, answer)
+
+
 # ── asking ───────────────────────────────────────────────────────────────
 
 
@@ -166,7 +205,8 @@ def authorize(request: Request):
     if not enabled():
         return _not_here()
     query = request.query_params
-    asked = {k: query[k] for k in _PARAMS if k in query}
+    # One with no value counts as left out (RFC 6749, 3.1).
+    asked = {k: query[k] for k in _PARAMS if query.get(k)}
 
     client_id = asked.get("client_id", "")
     known = oauth_clients.KNOWN.get(client_id)
@@ -176,7 +216,7 @@ def authorize(request: Request):
         return _stop(request, "PitStop does not recognise the app that sent you here. If you "
                               "connected it before, remove PitStop from it and add it again.")
     if not auth.current_user(request):
-        if len(urlencode(asked)) <= _FLOW_MAX:
+        if len(json.dumps(asked)) <= _FLOW_MAX:
             request.session[FLOW_KEY] = {"asked": asked, "at": int(time.time())}
             notice = f"Sign in to connect {known or 'an app'}."
         else:
@@ -206,6 +246,15 @@ def authorize(request: Request):
         ticket=_serializer().dumps({"asked": asked, "sub": user["sub"],
                                     "mode": settings.auth_mode}),
     )
+
+
+def tidy(session: dict[str, Any]) -> None:
+    """Make room before a sign-in: drop a connection given up on, and all but
+    the last of the sign-ins that were never finished."""
+    if not resume(session):
+        session.pop(FLOW_KEY, None)
+    for key in [k for k in session if k.startswith("_state_")][:-1]:
+        session.pop(key)
 
 
 def resume(session: dict[str, Any]) -> Optional[str]:
@@ -289,8 +338,8 @@ async def _form(request: Request) -> Optional[dict[str, str]]:
         items = set(parse_qsl(body, keep_blank_values=True, max_num_fields=20))
     except ValueError:
         return None
-    fields = dict(items)
-    if len(fields) != len(items):
+    fields = {k: v for k, v in items if v}
+    if len(fields) != len([v for _, v in items if v]):
         return None
 
     kind, _, value = request.headers.get("authorization", "").partition(" ")
@@ -332,7 +381,9 @@ def _tokens(request: Request, form: dict[str, str]) -> JSONResponse:
         "access_token": pair["access"],
         "token_type": "Bearer",
         "expires_in": int(connections.ACCESS_LIFE.total_seconds()),
-        **({"refresh_token": pair["refresh"]} if pair["refresh"] else {}),
+        # The same one again, for an app that keeps its own: some forget it
+        # when an answer leaves it out.
+        "refresh_token": pair["refresh"] or form["refresh_token"],
         "scope": SCOPES if pair["can_write"] else READ,
     })
 

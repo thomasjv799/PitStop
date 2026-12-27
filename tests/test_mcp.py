@@ -241,6 +241,9 @@ def test_gemini_registers_all_six_addresses_and_gets_a_secret(client):
     assert not oauth_clients.proves(r["client_id"], "é")
     other = register(client, **{**GEMINI, "client_name": "Other"}).json()
     assert not oauth_clients.proves(r["client_id"], other["client_secret"])
+    # Anyone can read an id and register the same thing. It must not be the same.
+    twin = register(client, **GEMINI).json()
+    assert twin["client_id"] != r["client_id"] and twin["client_secret"] != r["client_secret"]
 
 
 @pytest.mark.parametrize("body, error", [
@@ -278,12 +281,15 @@ def test_one_bad_address_does_not_cost_an_app_the_good_ones(client):
     "https://a.example@evil.example/", "https://evil.example\\@a.example/", "https://a.example/#x",
     "https://127.0.0.1/cb", "https://[::1]/cb", "https://localhost/cb", "http://localhost.evil.io/",
     "http://127.0.0.1@evil.example/", "data:text/html,x", "https://a.example/\ncb", "//a.example",
-    "HTTPS://a.example/", "https://a.example:99999/", "https://аpple.com/", "cursor://other/x", "",
+    "HTTPS://a.example/", "https://cIaude.ai/cb",
+    "https://" + "a." * 60 + "example/", "https://a.example:99999/",
+    "https://аpple.com/", "cursor://other/x", "",
 ])
 def test_addresses_that_are_never_returned_to(uri):
     assert not oauth_clients.allowed_address(uri)
 
 
+_read = oauth_clients._read_document       # before the fixture replaces it
 ZED = "https://zed.dev/oauth/client-metadata.json"
 NEW = "https://new.example/app.json"
 
@@ -300,8 +306,62 @@ def test_an_app_is_known_by_its_document(signed_in, documents):
     zed = signed_in.get("/oauth/authorize", params={**ask, "client_id": ZED}).text
     assert "Connect Zed?" in zed and "cannot vouch" not in zed
     new = signed_in.get("/oauth/authorize", params={**ask, "client_id": NEW}).text
-    assert "Connect “Claude &lt;b&gt;”?" in new and "It comes from new.example" in new
+    assert "Connect “Claude b”?" in new and "It comes from new.example" in new
     assert "\u202e" not in new
+
+
+@pytest.mark.parametrize("name, shown", [
+    ("Claude”? Checked by PitStop. “Claude", "Claude Checked by PitStop. Claude"),
+    ("\u3164", "Unnamed app"), ("  ", "Unnamed app"), ("\ud800", "Unnamed app"), (5, "Unnamed app"),
+    ("Café-बिल (2.0)", "Café-बिल (2.0)"), ("x" * 500, "x" * 60),
+])
+def test_a_name_stays_in_its_quotation_marks(name, shown):
+    r = oauth_clients.register({"client_name": name, "redirect_uris": ["https://a.example/"]})
+    assert r["client_name"] == shown
+
+
+def test_the_connections_page_names_every_address():
+    hosts = ["claude.ai", "claude.com", "chatgpt.com", "evil.example"]
+    made = oauth_clients.register({"client_name": "Claude", "redirect_uris": [
+        f"https://{h}/cb" for h in hosts]})
+    assert oauth_clients.label(made["client_id"]) == ("“Claude”", ", ".join(hosts))
+
+
+def test_a_slow_site_is_given_up_on(monkeypatch):
+    async def forever(*_):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(oauth_clients, "_fetch", forever)
+    monkeypatch.setattr(oauth_clients, "_DOCUMENT_SECONDS", 0.05)
+    monkeypatch.setattr(oauth_clients, "_public_address", lambda host: "8.8.8.8")
+    with pytest.raises(oauth_clients.Refused, match="too long"):
+        _read(NEW)
+
+
+@pytest.mark.parametrize("path", ["/mcp", "/oauth/token", "/oauth/register",
+                                  "/.well-known/oauth-authorization-server"])
+def test_an_app_in_a_web_page_may_call(client, path):
+    asked = {"origin": "https://app.example", "access-control-request-method": "POST"}
+    r = client.options(path, headers=asked)
+    assert r.status_code == 204 and "Authorization" in r.headers["access-control-allow-headers"]
+    r = client.get(path, headers={"origin": "https://app.example"})
+    assert r.headers["access-control-allow-origin"] == "*"
+    assert "access-control-allow-credentials" not in r.headers
+    assert "access-control-allow-origin" not in client.get(
+        "/oauth/authorize", headers={"origin": "https://app.example"}).headers
+
+
+def test_a_value_left_empty_counts_as_left_out(signed_in):
+    page = signed_in.get("/oauth/authorize", params={**ASK, "resource": "", "scope": ""})
+    assert "Connect Claude?" in page.text
+
+
+@pytest.mark.parametrize("state", ["x" * 1200, "\x01" * 440, "é" * 300, "x" * 3000])
+def test_a_long_request_leaves_room_to_sign_in(client, state):
+    client.get("/oauth/authorize", params={**ASK, "state": state})
+    for _ in range(4):
+        client.post("/login")
+        assert len(client.cookies.get("session", "")) < 3600
 
 
 @pytest.mark.parametrize("change", [

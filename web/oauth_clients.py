@@ -11,15 +11,17 @@ Neither gives an app access to anything. A person does, on the consent page,
 which is why that page must never present a claim as a fact.
 """
 
+import asyncio
 import hashlib
 import hmac
 import ipaddress
 import json
 import logging
 import re
+import secrets
 import socket
-import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Optional
 from urllib.parse import urlsplit
@@ -64,12 +66,18 @@ _PINNED = {
 SECRET_METHODS = ("client_secret_basic", "client_secret_post")
 METHODS = ("none", *SECRET_METHODS)
 
+# Letters, says Unicode, that draw nothing.
+_BLANK = "\u115f\u1160\u3164\uffa0\u034f\u17b4\u17b5"
 _LOOPBACK = ("localhost", "127.0.0.1", "::1")
 _HOST = re.compile(r"(?=.{1,253}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
-_URI_MAX, _URIS_MAX, _NAME_MAX, _ID_MAX = 500, 12, 60, 1500
+_URI_MAX, _HOST_MAX, _URIS_MAX, _NAME_MAX, _ID_MAX = 500, 100, 12, 60, 1000
 _DOCUMENT_MAX = 10 * 1024
-_DOCUMENT_SECONDS = 6
+_LOOKUP_SECONDS, _DOCUMENT_SECONDS = 3, 6
 _PREFIX = "app_"
+
+# Looking up a name cannot be cancelled, so a slow one is left behind in here
+# and not in a thread that a page needs.
+_lookups = ThreadPoolExecutor(4, thread_name_prefix="client-lookup")
 
 
 class Refused(Exception):
@@ -113,7 +121,10 @@ def allowed_address(uri: Any) -> bool:
         host_ok = host in _LOOPBACK
     else:
         host_ok = uri.startswith("https://") and bool(_HOST.fullmatch(host))
-    return host_ok and port_ok and "@" not in parts.netloc
+    # Lower case only: the consent page shows this host, and a capital i there
+    # is the same shape as a small L.
+    return (host_ok and port_ok and "@" not in parts.netloc
+            and parts.netloc == parts.netloc.lower() and len(host) <= _HOST_MAX)
 
 
 def _same(uri: str, own: str) -> bool:
@@ -128,9 +139,10 @@ def _same(uri: str, own: str) -> bool:
 
 
 def clean_name(value: Any) -> str:
-    """A name that cannot disturb the sentence it is put in: no line breaks,
-    invisible characters or reversed text."""
-    text = "".join(c if unicodedata.category(c)[0] not in "CZ" else " "
+    """A name that stays inside the quotation marks it is shown in: letters,
+    digits, accents and simple punctuation, and nothing that is invisible."""
+    text = "".join(c if (unicodedata.category(c)[0] in "LMN" and c not in _BLANK)
+                   or c in "-_.,:+&/()" else " "
                    for c in value) if isinstance(value, str) else ""
     return " ".join(text.split())[:_NAME_MAX].strip()
 
@@ -153,9 +165,9 @@ def _public_address(host: str) -> str:
     """An address of `host` on the public internet. All of them have to be, or
     a name could point at something inside our own network."""
     try:
-        found = {info[4][0] for info in
-                 socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
-    except (OSError, UnicodeError):
+        asked = _lookups.submit(socket.getaddrinfo, host, 443, type=socket.SOCK_STREAM)
+        found = {info[4][0] for info in asked.result(_LOOKUP_SECONDS)}
+    except (OSError, UnicodeError, TimeoutError):
         raise Refused(f"{host} could not be found.") from None
     for text in found:
         address = ipaddress.ip_address(text.partition("%")[0])
@@ -169,17 +181,11 @@ def _public_address(host: str) -> str:
     return sorted(found, key=lambda a: (":" in a, a))[0]
 
 
-def _read_document(url: str) -> bytes:
-    """Fetch it from the very address that was checked, so that looking the
-    name up again cannot give another. No redirects, no proxy, no cookies."""
-    host = _site(url)
-    address = _public_address(host)
-    target = f"[{address}]" if ":" in address else address
-    deadline = time.monotonic() + _DOCUMENT_SECONDS
-    body = b""
-    with httpx.Client(trust_env=False, follow_redirects=False, timeout=3) as http:
-        with http.stream(
-            "GET", f"https://{target}{urlsplit(url).path}",
+async def _fetch(host: str, address: str, path: str) -> bytes:
+    target, body = f"[{address}]" if ":" in address else address, b""
+    async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as http:
+        async with http.stream(
+            "GET", f"https://{target}{path}",
             headers={"Host": host, "Accept": "application/json",
                      "Accept-Encoding": "identity", "User-Agent": "PitStop"},
             # The certificate still has to be the name's.
@@ -187,11 +193,26 @@ def _read_document(url: str) -> bytes:
         ) as response:
             if response.status_code != 200 or "content-encoding" in response.headers:
                 raise Refused(f"{host} did not describe the app.")
-            for chunk in response.iter_raw(1024):
+            async for chunk in response.aiter_raw():
                 body += chunk
-                if len(body) > _DOCUMENT_MAX or time.monotonic() > deadline:
-                    raise Refused(f"{host} sent too much, or too slowly.")
+                if len(body) > _DOCUMENT_MAX:
+                    raise Refused(f"{host} sent too much.")
     return body
+
+
+def _read_document(url: str) -> bytes:
+    """Fetch it from the very address that was checked, so that looking the
+    name up again cannot give another. No redirects, no proxy, no cookies.
+
+    Async only because that can be stopped: the limits an ordinary request
+    takes are per read, and a server may send one byte at a time for ever."""
+    host = _site(url)
+    address = _public_address(host)
+    try:
+        return asyncio.run(asyncio.wait_for(
+            _fetch(host, address, urlsplit(url).path), _DOCUMENT_SECONDS))
+    except TimeoutError:
+        raise Refused(f"{host} took too long to answer.") from None
 
 
 def _from_document(client_id: str, site: str) -> Client:
@@ -230,7 +251,7 @@ def _registered(client_id: str) -> Optional[tuple[str, list[str], str]]:
     if not client_id.startswith(_PREFIX) or len(client_id) > _ID_MAX:
         return None
     try:
-        name, uris, method = _serializer().loads(client_id.removeprefix(_PREFIX))
+        name, uris, method, _ = _serializer().loads(client_id.removeprefix(_PREFIX))
     except BadSignature:
         return None
     return name, uris, method
@@ -266,7 +287,9 @@ def register(asked: Any) -> dict[str, Any]:
         raise Refused("invalid_client_metadata")
 
     name = clean_name(asked.get("client_name")) or "Unnamed app"
-    client_id = _PREFIX + _serializer().dumps([name, uris, method])
+    # The random part makes the id, and so the secret, this app's alone. The
+    # rest of the id can be read by anyone, and registered again.
+    client_id = _PREFIX + _serializer().dumps([name, uris, method, secrets.token_urlsafe(12)])
     if len(client_id) > _ID_MAX:
         raise Refused("invalid_redirect_uri")
     return {
@@ -324,8 +347,9 @@ def label(client_id: str) -> tuple[str, str]:
         return KNOWN[client_id], ""
     registration = _registered(client_id)
     if registration:
+        # Every one. Leaving some out would let an app hide the one it uses.
         hosts = dict.fromkeys(
             "this computer" if is_loopback(u) else urlsplit(u).netloc for u in registration[1])
-        return registration[0], ", ".join(list(hosts)[:3])
+        return f"“{registration[0]}”", ", ".join(hosts)
     site = _site(client_id)
     return (site, site) if site else ("Unknown app", "")

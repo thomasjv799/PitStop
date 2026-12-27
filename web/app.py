@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).parent
 
 app = FastAPI(title="PitStop", docs_url=None, redoc_url=None)
+app.add_middleware(oauth.OpenToPages)
 app.add_middleware(
     SessionMiddleware,
     secret_key=settings.session_secret,
@@ -173,6 +174,7 @@ def login(request: Request, notice: Optional[str] = None, error: Optional[str] =
 
 @app.post("/login")
 async def start_login(request: Request, email: str = Form("")):
+    oauth.tidy(request.session)
     # Named one by one: "anything else" must never mean the dev sign-in, which
     # makes an administrator of whoever asks.
     if settings.auth_mode == "dev":

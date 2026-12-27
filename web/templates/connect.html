@@ -36,7 +36,7 @@
       {% endif %}
       {% if local %}
       <p class="linknote">{{ icon("warning", 17) }}<span>The answer goes to a program on this computer
-        ({{ host }}). Only allow this if you just started it from {{ client.name }}.</span></p>
+        ({{ host }}). Only allow this if you just started it from {{ client.name if client.known else 'that app' }}.</span></p>
       {% else %}
       <p class="linknote">{{ icon("external", 17) }}<span>Access goes to <b>{{ host }}</b>.</span></p>
       {% endif %}
