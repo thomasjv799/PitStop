@@ -1,0 +1,59 @@
+name: Backup
+
+on:
+  schedule:
+    - cron: "17 20 * * *"   # 01:47 IST, when nobody is editing
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+
+jobs:
+  backup:
+    # A fork has no database to save.
+    if: github.repository == 'thomasjv799/PitStop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      # DATABASE_URI is the session pooler (port 5432). pg_dump cannot use the
+      # transaction pooler, and the direct host is IPv6-only.
+      - name: Save, test and encrypt
+        # Shorter than the job's: a step that times out has failed, but a job
+        # that does is cancelled, which would skip the alert below.
+        timeout-minutes: 10
+        env:
+          DATABASE_URI: ${{ secrets.DATABASE_URI }}
+        run: backup/backup.sh pitstop.dump.cms
+
+      # Anyone can download this: the repository is public. It is useless
+      # without the private key, which is not stored on GitHub.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pitstop-${{ github.run_id }}
+          path: pitstop.dump.cms
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
+
+      - name: Report failure to Discord
+        if: failure() || cancelled()
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$DISCORD_BOT_TOKEN" ] || [ -z "$DISCORD_CHANNEL_ID" ]; then
+            echo "Discord secrets unset, so the failure cannot be reported."
+            exit 0
+          fi
+          PAYLOAD=$(python3 -c 'import json, os; print(json.dumps({"content": "\u26a0\ufe0f PitStop backup FAILED. Nothing was saved today.\n" + os.environ["RUN_URL"]}))')
+          curl -sS --fail-with-body -o /dev/null -X POST \
+            -H "Authorization: Bot $DISCORD_BOT_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$PAYLOAD" \
+            "https://discord.com/api/v10/channels/$DISCORD_CHANNEL_ID/messages"

@@ -95,15 +95,8 @@ Completed 26 Sep 2026: #5 adds validated Groq JSON output with bounded retries;
 #11 records sweep outcomes and counts in the now-existing shared `ops.job_runs`.
 The older operational notes above are historical and have not been re-audited.
 
-- **Apply migration 010 to the hosted database.** `/costs` explains itself
-  until then, and renewals save without their cost.
-- **Costs are not backed up.** DropHunter's backup copies `vehicles`,
-  `reminder_log` and `reminder_snooze` only.
 - **Decide whether Telegram stays.** Disabled by default since the Discord
   cutover, but every change touching notification routing still carries it.
-- **Revisit the backup arrangement.** DropHunter's `cron/supabase_backup.py`
-  backs the fleet data *up to* Supabase every 3 days. Supabase is now the
-  primary, so that is backing up to itself.
 - **Email stops once a document lapses.** `EMAIL_OFFSETS` is `-7,-1`, so an
   expired document never emails again — Discord keeps escalating. Add `7` for
   one nudge a week after expiry if that silence turns out to be wrong.

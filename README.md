@@ -274,9 +274,14 @@ Secrets: `DATABASE_URI`, `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`,
 
 ## Backup
 
-Vehicle data is backed up to Supabase every 3 days by the DropHunter repo's
-`cron/supabase_backup.py`. Now that Supabase *is* the primary, that arrangement
-wants revisiting.
+Every night GitHub Actions saves PitStop's tables, checks that they restore,
+encrypts them and keeps the file for 90 days. Opening one needs a private key
+that is not stored on GitHub. [docs/backups.md](docs/backups.md) covers the
+key and how to restore.
+
+DropHunter's `cron/supabase_backup.py` is not a backup of this data. It copies
+the old home server into Supabase, which is now the live database, so it must
+stay off.
 
 ---
 
