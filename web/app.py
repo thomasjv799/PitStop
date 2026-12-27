@@ -21,7 +21,7 @@ import psycopg2
 
 from db import client as db
 from utils import email_digest, redact
-from web import auth, costs, exports, palette, service, sso_mock
+from web import auth, costs, exports, health, palette, service, sso_mock
 from web.config import (
     DOCUMENTS, LONG_LABELS, TIMELINE_FUTURE, TIMELINE_PAST, settings,
 )
@@ -196,6 +196,14 @@ async def callback(request: Request):
         return go_back("/login", notice="Sign-in was cancelled.")
     except sso_mock.Refused as exc:
         return go_back("/login", error=str(exc))
+    except (db.DatabaseUnavailable, psycopg2.Error):
+        # The provider said yes and we could not look the account up. "Try
+        # again" would send people round in circles over something only the
+        # owner can fix.
+        logger.exception("sign-in failed: database problem")
+        return go_back("/login", error=(
+            "Sign-in is down because PitStop has a problem with its database. "
+            "There is nothing wrong with your account."))
     except Exception:
         logger.exception("sign-in callback failed")
         return RedirectResponse(
@@ -563,14 +571,21 @@ def remove_recipient(recipient_id: int, user: dict = Depends(auth.require_admin)
 @app.get("/healthz")
 def healthz():
     """Deliberately reachable even when misconfigured, and it names only the
-    missing variables — never their values."""
+    missing variables — never their values.
+
+    A database that cannot be used makes this "degraded", still with a 200:
+    the app is running, and restarting it would not bring the database back.
+    """
     if settings.config_errors:
         return {"status": "misconfigured", "blocking": settings.config_errors,
                 "warnings": settings.config_warnings}
+    database = health.database()
+    body = {"status": "ok", "auth_mode": settings.auth_mode, "database": database}
     if settings.config_warnings:
-        return {"status": "degraded", "warnings": settings.config_warnings,
-                "auth_mode": settings.auth_mode}
-    return {"status": "ok", "auth_mode": settings.auth_mode}
+        body["warnings"] = settings.config_warnings
+    if settings.config_warnings or database != health.OK:
+        body["status"] = "degraded"
+    return body
 
 
 # ── actions ──────────────────────────────────────────────────────────────

@@ -32,6 +32,7 @@ web/
   auth.py            AUTH_MODE=dev|google|oidc|mock; sign-in + the approval gate
   costs.py           /costs, amount parsing and the yearly sums
   sso_mock.py        The dummy identity provider behind AUTH_MODE=mock
+  health.py          The database half of /healthz: cached and time-limited
   exports.py         The private calendar feed and the fleet CSV
   palette.py         /palette.json, what Cmd/Ctrl+K searches
   config.py          DOCUMENTS, REMINDER_OFFSETS, SNOOZE_OPTIONS, NAV, Settings
@@ -220,7 +221,7 @@ mark. That path is web-only, where logs are private to the host.
 - **Bots cannot run on Vercel.** `main.py` holds open Discord/Telegram connections; a serverless function is killed between requests. They need a process host.
 - **Cron stays on GitHub Actions** and is unaffected by where the web app lives.
 - **Other targets → `infra/`.** `make -C infra <goal> TARGET=aws|cloudflare|selfhosted` runs `infra/<target>/run.sh <goal>`. Each target has its own directory and state but the same setting names, secret names and outputs (`web_url`, `target`, `enabled_processes`), so a new setting goes into all three. `validate` must never need credentials: CI runs it for every target it finds.
-- **One image, three commands** (`Dockerfile`): the bots by default, `uvicorn web.app:app …` for the web app, `python -m cron.reminder_sweep` for the sweep. Packages are copied by name, so a new top-level package needs a `COPY` line. `scripts/healthcheck.py` reads the body of `/healthz`, because that returns 200 even when misconfigured.
+- **One image, three commands** (`Dockerfile`): the bots by default, `uvicorn web.app:app …` for the web app, `python -m cron.reminder_sweep` for the sweep. Packages are copied by name, so a new top-level package needs a `COPY` line. `scripts/healthcheck.py` reads the body of `/healthz`, because that returns 200 even when misconfigured. `/healthz` also logs in to the database (`web/health.py`): `degraded` means running without a usable database, which the container probes accept on purpose, because a restart would not fix it.
 - **Self-hosted (`infra/selfhosted/`)** is Terraform (kreuzwerker/docker) behind Caddy, run only through `run.sh`, which applies in two steps so a failed migration leaves the old version running. Settings and secrets are in `settings.tfvars`, state in `<app>-<environment>.tfstate`; git ignores both. The data volumes are deliberately not Terraform resources, and no `backend "local"` may be declared, because `terraform init` then empties the state. It refuses `auth_mode` dev or mock with a `domain`; the web app trusts `X-Forwarded-*` from Caddy's fixed address alone; the bundled Postgres migrates itself but a `DATABASE_URI` database is never migrated for you. `cron/daily.py` is its scheduler, off by default because GitHub Actions already sweeps.
 - **Cloudflare (`infra/cloudflare/`)** is Terraform. The container application goes through the restapi provider because the Cloudflare provider cannot create it. `src/processes.json` is read by both Terraform and the Worker. Secrets live in Cloudflare Secrets Store, and changing one needs a deploy. Never run against a real account yet.
 - **Deploy workflow** (`.github/workflows/deploy.yml`) is manual only. `validate` needs nothing; `plan` and `deploy` use the GitHub environment named after the target.

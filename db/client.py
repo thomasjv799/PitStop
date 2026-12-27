@@ -87,6 +87,13 @@ _DIRECT_HOST_HINT = (
 )
 
 
+_NOT_AN_ADDRESS = (
+    "DATABASE_URI is not a valid connection address. It must be the whole "
+    "address, starting with postgresql://, and not only the password. Symbols "
+    "in the password must be URL-encoded."
+)
+
+
 def dsn_warning(dsn: str) -> Optional[str]:
     """A human explanation if this DSN looks unroutable from CI or serverless."""
     return _DIRECT_HOST_HINT if _DIRECT_HOST.search(dsn or "") else None
@@ -122,8 +129,45 @@ def _get_pool():
                     if warning:
                         raise psycopg2.OperationalError(f"{exc}\n\n{warning}") from exc
                     raise
+                except psycopg2.ProgrammingError:
+                    # Not an address at all. psycopg2 quotes what it was given,
+                    # which may be a bare password, so its error must not
+                    # reach a log. Raised below rather than here: `from None`
+                    # is not enough, as Starlette's re-raising undoes it.
+                    pass
+                if _POOL is None:
+                    raise DatabaseUnavailable(_NOT_AN_ADDRESS)
                 logger.info("database pool opened")
     return _POOL
+
+
+def check_login() -> str:
+    """Log in once, outside the pool, and say in a few words how that went.
+
+    Outside it because connections that are already open go on working after
+    the password changes, and would hide that no new one can be made. The
+    words are shown to anyone, so they never include the server's message.
+    """
+    dsn = env_str("DATABASE_URI")
+    if not dsn:
+        return "not configured"
+    try:
+        conn = psycopg2.connect(
+            dsn, connect_timeout=4,
+            application_name=env_str("DB_APP_NAME", "pitstop"),
+        )
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+        finally:
+            conn.close()
+    except psycopg2.ProgrammingError:
+        return "address not valid"
+    except psycopg2.OperationalError as exc:
+        # A refused login carries no SQLSTATE here, only this text.
+        refused = "password authentication failed" in str(exc)
+        return "login refused" if refused else "unreachable"
+    return "ok"
 
 
 def close_pool() -> None:

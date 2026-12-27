@@ -91,9 +91,21 @@ Vercel's proxy can be `http://` and gets rejected as `redirect_uri_mismatch`.
 ## 5. Deploy and check
 
 ```
-https://<your-app>.vercel.app/healthz   -> {"status":"ok"}
+https://<your-app>.vercel.app/healthz   -> {"status":"ok","auth_mode":"google","database":"ok"}
 https://<your-app>.vercel.app/login     -> Continue with Google
 ```
+
+`"status":"degraded"` means the app runs but `database` says why it cannot use
+the database:
+
+| `database` | What to do |
+|---|---|
+| `login refused` | The password in `DATABASE_URI` is wrong or old. Update it, then **redeploy** |
+| `address not valid` | `DATABASE_URI` is not a whole `postgresql://…` address, or a symbol in the password is not URL-encoded |
+| `unreachable` | Wrong host or port, or the database is down |
+| `not configured` | `DATABASE_URI` is missing or blank |
+
+The answer is remembered for 30 seconds, and the HTTP code is always 200.
 
 Then sign in as `ADMIN_EMAIL`, and confirm a second Google account lands in the
 waiting room rather than the dashboard.

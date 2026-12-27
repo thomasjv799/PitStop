@@ -44,7 +44,7 @@ Everything needed is in `.env.vercel` (gitignored, in this repo):
    `SESSION_HTTPS_ONLY=1`
 4. **Redeploy** — Vercel only applies env changes on the next build
 
-Then `/healthz` should read `{"status":"ok","auth_mode":"google"}`.
+Then `/healthz` should read `{"status":"ok","auth_mode":"google","database":"ok"}`.
 
 ---
 
