@@ -1,0 +1,28 @@
+{% from "_macros.html" import plate %}
+{# What the dashboard, the fleet and the timeline share: one document, said the
+   same way on each. #}
+
+{% macro tone(status) -%}
+{{ {'overdue': 'over', 'soon': 'soon', 'ok': 'ok'}.get(status, 'mute') }}
+{%- endmacro %}
+
+{# The expiry date as a calendar leaf, tinted by status. #}
+{% macro leaf(item) -%}
+<time class="leaf badge-{{ tone(item.status) }}" datetime="{{ item.date.isoformat() }}"><b>{{ item.date.day }}</b> {{ item.date.strftime('%b') }}</time>
+{%- endmacro %}
+
+{# The sentence, and whose document it is. Goes inside a link to the vehicle. #}
+{% macro docline(item) -%}
+<span class="docline">{{ item.headline }}</span>
+<span class="docfor">{{ item.nickname }} {{ plate(item.registration_number, "sm") }}{% if item.owner_name %} <span class="docowner">{{ item.owner_name }}</span>{% endif %}</span>
+{%- endmacro %}
+
+{# For a mark too small to say all this in words. #}
+{% macro marktitle(item) -%}
+{{ item.long_label }} · {{ item.nickname }}, {{ item.state_text }}, {{ item.long_date_text }}
+{%- endmacro %}
+
+{# Nothing to do, but something is still coming. #}
+{% macro nextup(item) -%}
+Next is {{ item.long_label }} for <a href="/vehicles/{{ item.registration_number }}">{{ item.nickname }}</a>, {{ item.state_text }}, on {{ item.long_date_text }}.
+{%- endmacro %}
