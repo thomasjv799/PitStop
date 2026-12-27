@@ -81,11 +81,17 @@ def _claim(cur, secret: str, kind: str, mode: str, client_id: str) -> Optional[d
     has the newer keys, and there is no telling which. Nothing here raises for
     that, because an exception would roll the deletion back.
     """
+    # The connection before its keys, which is the order that ending one takes
+    # them in. The other way round the two deadlock, and Postgres may cancel
+    # the disconnect. A statement of its own, so the next sees what it waited for.
+    cur.execute("""SELECT 1 FROM mcp_connections WHERE id =
+                   (SELECT connection_id FROM mcp_keys WHERE hash = %s) FOR UPDATE""",
+                (_hash(secret),))
     cur.execute(
         f"""SELECT c.id, c.can_write, c.client_id, k.used_at, k.redirect_uri, k.code_challenge,
                    k.expires_at <= now() AS expired,
                    k.used_at < now() - %(retry)s AS copied
-            {_LIVE} FOR UPDATE OF k""",
+            {_LIVE}""",
         {"hash": _hash(secret), "kind": kind, "mode": mode, "retry": RETRY_WINDOW})
     row = cur.fetchone()
     if not row or row["client_id"] != client_id or row["expired"]:
@@ -106,10 +112,12 @@ def start(subject: str, mode: str, client_id: str, can_write: bool,
         # Tidy up here: it is the one thing that adds connections. What is left
         # behind is what nobody collected, or has not used for REFRESH_LIFE.
         cur.execute("""
-            DELETE FROM mcp_connections c
-            WHERE c.created_at < now() - interval '10 minutes' AND NOT EXISTS (
-                SELECT 1 FROM mcp_keys k WHERE k.connection_id = c.id
-                AND k.kind = 'refresh' AND k.used_at IS NULL AND k.expires_at > now())""")
+            DELETE FROM mcp_connections WHERE id IN (
+                SELECT c.id FROM mcp_connections c
+                WHERE c.created_at < now() - interval '10 minutes' AND NOT EXISTS (
+                    SELECT 1 FROM mcp_keys k WHERE k.connection_id = c.id
+                    AND k.kind = 'refresh' AND k.used_at IS NULL AND k.expires_at > now())
+                FOR UPDATE SKIP LOCKED)""")
         cur.execute("""
             INSERT INTO mcp_connections (subject, auth_mode, approved_at, client_id, can_write)
             SELECT subject, %(mode)s, approved_at, %(client)s, %(write)s

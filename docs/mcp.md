@@ -56,8 +56,8 @@ of 2026-07-28, with PitStop as its own authorization server
   their return addresses itself instead of fetching the document. To add
   another, add it to `CLIENTS`. If Anthropic changes a return address, sign-in
   stops with "did not come from Claude" until that table is updated.
-- **PKCE (S256)** is required, codes work once and for two minutes, and the
-  `resource` has to be this server.
+- **PKCE (S256)** is required, codes work once and for two minutes, and a
+  `resource`, which Claude always sends, has to be this server.
 - **Keys:** access for an hour, refresh for 60 days and replaced at every use.
   They are random, and only SHA-256 hashes are stored.
 - **A refresh key seen again after 30 seconds ends the connection**, because

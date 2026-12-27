@@ -8,6 +8,7 @@ tools to delete or archive a vehicle, or to touch accounts, on purpose.
 The writes are the ones the web pages make, through the same functions.
 """
 
+import asyncio
 import functools
 import inspect
 import logging
@@ -15,6 +16,7 @@ import threading
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Optional
+from weakref import WeakKeyDictionary
 
 import anyio
 import psycopg2
@@ -39,10 +41,12 @@ _WHO = "pitstop.connection"
 
 _BODY_MAX = 64 * 1024
 
-# An assistant may call many tools at once, and the pool refuses a connection
-# it does not have rather than wait for one. Each of these holds at most one,
-# and one is left for the pages.
-_turns = threading.BoundedSemaphore(max(1, env_int("DB_POOL_MAX", 8) - 1))
+# An assistant may call many tools at once. Each holds at most one database
+# connection, and one is left for the pages.
+_AT_ONCE = max(1, env_int("DB_POOL_MAX", 8) - 1)
+_QUEUE_MAX = 50
+_building = threading.Lock()
+_limiters: "WeakKeyDictionary[Any, anyio.CapacityLimiter]" = WeakKeyDictionary()
 
 INSTRUCTIONS = (
     "PitStop tracks when the documents of a small fleet of vehicles in India expire: insurance, "
@@ -131,13 +135,15 @@ def _date(raw: str) -> date:
     return value
 
 
-Registration = Annotated[str, Field(description="Registration mark, such as KL04AS1371. Spaces do not matter.")]
+Registration = Annotated[
+    str, Field(description="Registration mark, such as KL04AS1371. Spaces do not matter.")]
 Rupees = Annotated[float, Field(description="Amount in rupees, with at most two decimal places")]
 
 
 def whats_due(_who) -> dict[str, Any]:
-    """What needs attention: every document that is overdue or due soon, most urgent first,
-    and what comes next if nothing does."""
+    """What needs attention: every document that is overdue or due soon, most urgent first, and
+    the next one to expire after today. Documents whose reminders were paused on purpose are
+    listed apart, whatever their date."""
     rows = load_fleet(today())
     due = service.queue_items(rows)
     upcoming = service.next_due(rows)
@@ -146,7 +152,9 @@ def whats_due(_who) -> dict[str, Any]:
         return {"registration": item["registration_number"], "name": item["nickname"],
                 **_document(item)}
 
-    return {"today": today(), "vehicles": len(rows), "needs_attention": [line(i) for i in due],
+    return {"today": today(), "vehicles": len(rows),
+            "needs_attention": [line(i) for i in due if i["status"] != "snoozed"],
+            "reminders_paused": [line(i) for i in due if i["status"] == "snoozed"],
             "next_expiry": line(upcoming) if upcoming else None}
 
 
@@ -191,19 +199,23 @@ def renew_document(
     cost: Annotated[
         Optional[float], Field(description="What it cost in rupees, recorded as paid today")] = None,
 ) -> dict[str, Any]:
-    """Set a document's new expiry date after it was renewed, which restarts its reminders.
-    Replaces the date that was there; the answer includes the old one."""
+    """Set a document's new expiry date after it was renewed. Replaces the date that was there;
+    the answer includes the old one. Reminders start over for the new date, unless they are
+    paused: a pause stays until resume_reminders."""
     vehicle, field = _find(registration, include_archived=False), _FIELDS[document]
     # Checked first, so a mistake in either changes nothing.
     new, amount = _date(new_expiry_date), None if cost is None else _amount(cost)
     mark = vehicle["registration_number"]
+    pause = service.index_snoozes(db.get_active_snoozes()).get((vehicle["id"], field))
     if not db.update_vehicle_field(mark, field, new.isoformat()):
         raise Refused("That vehicle is no longer there.")
     logger.info("%s renewed %s.%s to %s", who, redact.reg(mark), field, new)
     not_saved = costs.record_renewal(mark, field, amount, who) if amount is not None else ""
     return {"registration": mark, "document": document, "previous_expiry": vehicle[field],
             "expires_on": new, "cost_saved": amount is not None and not not_saved,
-            **({"warning": not_saved} if not_saved else {})}
+            **({"warning": not_saved} if not_saved else {}),
+            **({"reminders_paused_until": pause["snoozed_until"] or "indefinitely"}
+               if pause else {})}
 
 
 def pause_reminders(
@@ -270,8 +282,7 @@ def _run(fn, who: str, arguments: dict[str, Any]) -> Any:
     from mcp.server.mcpserver.exceptions import ToolError
 
     try:
-        with _turns:
-            return _plain(fn(who, **arguments))
+        return _plain(fn(who, **arguments))
     except Refused as exc:
         raise ToolError(str(exc)) from None
     except db.CostsTableMissing:
@@ -284,15 +295,24 @@ def _run(fn, who: str, arguments: dict[str, Any]) -> Any:
                         "whether it happened before trying again.") from None
 
 
-def _authenticate(token: str) -> Optional[dict[str, Any]]:
-    with _turns:
-        return connections.authenticate(token, settings.auth_mode)
+def _limiter() -> anyio.CapacityLimiter:
+    """Where calls wait for their turn: on the event loop, not in a thread,
+    because every page needs those. One per loop, as it has to be."""
+    loop = asyncio.get_running_loop()
+    if loop not in _limiters:
+        _limiters[loop] = anyio.CapacityLimiter(_AT_ONCE)
+    return _limiters[loop]
+
+
+def _server(can_write: bool):
+    with _building:
+        return _build(can_write)
 
 
 @functools.lru_cache(maxsize=2)
-def _server(can_write: bool):
-    """Built on first use. The library is slow to load, and most requests to
-    this app are for pages."""
+def _build(can_write: bool):
+    """On first use. The library is slow to load, and most requests to this
+    app are for pages."""
     from mcp.server.mcpserver import Context, MCPServer
     from mcp_types import ToolAnnotations
 
@@ -302,7 +322,8 @@ def _server(can_write: bool):
     def register(fn, annotations):
         async def run(ctx, **arguments):
             who = ctx.request_context.request.scope[_WHO]
-            return await anyio.to_thread.run_sync(functools.partial(_run, fn, who, arguments))
+            return await anyio.to_thread.run_sync(
+                functools.partial(_run, fn, who, arguments), limiter=_limiter())
 
         # The library reads the signature: `who` becomes the request context,
         # so it is not something a model can fill in.
@@ -324,11 +345,12 @@ def _server(can_write: bool):
 
 
 async def _serve(connection: dict[str, Any], scope, receive, send) -> None:
+    server = _server(connection["can_write"])
     from mcp.server.transport_security import TransportSecuritySettings
 
     # One app per request, with no session to remember, so any instance can
     # answer any request. A serverless host may never run a start-up hook.
-    app = _server(connection["can_write"]).streamable_http_app(
+    app = server.streamable_http_app(
         stateless_http=True, json_response=True, max_request_body_size=_BODY_MAX,
         # Origin is checked below. Which hosts reach us is the proxy's business.
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
@@ -355,14 +377,18 @@ class _Endpoint:
 
         kind, _, token = headers.get("authorization", "").partition(" ")
         token = token.strip()
-        connection = None
+        connection, busy = None, JSONResponse(
+            {"error": "temporarily unavailable"}, 503, {"Retry-After": "30"})
+        if _limiter().statistics().tasks_waiting >= _QUEUE_MAX:
+            await busy(scope, receive, send)
+            return
         try:
             if kind.lower() == "bearer" and token.startswith("pitstop_access_"):
-                connection = await anyio.to_thread.run_sync(_authenticate, token)
+                connection = await anyio.to_thread.run_sync(
+                    connections.authenticate, token, settings.auth_mode, limiter=_limiter())
         except (db.DatabaseUnavailable, psycopg2.Error, connections.TablesMissing) as exc:
             logger.error("mcp request failed (%s)", type(exc).__name__)
-            await JSONResponse({"error": "temporarily unavailable"}, 503,
-                               {"Retry-After": "30"})(scope, receive, send)
+            await busy(scope, receive, send)
             return
         if connection:
             await _serve(connection, scope, receive, send)

@@ -1,5 +1,7 @@
 """A connected assistant from start to finish, against a real Postgres."""
 
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
@@ -196,6 +198,60 @@ def test_many_calls_at_once_wait_their_turn(person):
     assert all(r.status_code == 200 and not r.json()["result"].get("isError") for r in answers)
 
 
+@pytest.mark.parametrize("end", ["disconnect", "revoke", "copied key", "account"])
+def test_ending_a_connection_beats_a_refresh_under_way(
+        person, execute, monkeypatch, end):  # noqa: F811
+    """They used to lock in opposite orders, and Postgres cancelled the ending."""
+    if end == "account":
+        execute("INSERT INTO web_users (subject, email, name, approved_at) "
+                "VALUES ('mock|tmp', '', 'T', now()) "
+                "ON CONFLICT (subject) DO UPDATE SET approved_at = now()")
+        who = "mock|tmp"
+    else:
+        who = "mock|member"
+    args = ("mock", CLAUDE)
+    code = connections.start(who, *args, False, CALLBACK, ASK["code_challenge"])
+    old = connections.exchange(code, *args, CALLBACK, ASK["code_challenge"])["refresh"]
+    new = connections.refresh(old, *args)["refresh"]
+    execute("UPDATE mcp_keys SET used_at = used_at - interval '1 hour' WHERE used_at IS NOT NULL")
+    held, issue = threading.Event(), connections._issue
+
+    def slowly(*a, **k):
+        held.set()
+        time.sleep(0.1)
+        return issue(*a, **k)
+
+    monkeypatch.setattr(connections, "_issue", slowly)
+    ident = execute("SELECT id FROM mcp_connections WHERE subject = %s", (who,))[0][0]
+    ending = {"disconnect": lambda: connections.disconnect(ident, who),
+              "revoke": lambda: connections.revoke(new, CLAUDE),
+              "copied key": lambda: connections.refresh(old, *args),
+              "account": lambda: db.delete_web_user(who)}[end]
+    with ThreadPoolExecutor(1) as pool:
+        refreshing = pool.submit(connections.refresh, new, *args)
+        assert held.wait(5)
+        ending()
+        refreshing.result()
+    assert execute("SELECT 1 FROM mcp_connections WHERE id = %s", (ident,)) == []
+
+
+def test_a_burst_of_refreshes_waits_for_a_connection(person, execute, monkeypatch):  # noqa: F811
+    db.close_pool()
+    monkeypatch.setenv("DB_POOL_MAX", "2")
+    keys = connect(person)
+    with ThreadPoolExecutor(10) as pool:
+        codes = [r.status_code for r in pool.map(
+            lambda _: renew(person, keys["refresh_token"]), range(10))]
+    db.close_pool()
+    assert codes == [200] * 10
+
+
+def test_approving_twice_keeps_the_connection(person):
+    keys = connect(person)
+    assert db.set_web_user_approved("mock|member", True, "web:other")
+    assert rpc(keys, "tools/list").status_code == 200
+
+
 # ── tools ────────────────────────────────────────────────────────────────
 
 
@@ -241,6 +297,11 @@ def test_the_changing_tools(person, scratch, execute):  # noqa: F811
     assert execute("SELECT DISTINCT created_by FROM vehicle_costs UNION "
                    "SELECT created_by FROM reminder_snooze WHERE reason = 'sold'") >= [
                        ("mcp:mock|member",)]
+    again = call(keys, "renew_document", **ins, new_expiry_date="2031-02-28")
+    assert again["reminders_paused_until"] == until
+    due = call(keys, "whats_due")
+    assert scratch in {d["registration"] for d in due["reminders_paused"]}
+    assert scratch not in {d["registration"] for d in due["needs_attention"]}
     assert call(keys, "resume_reminders", **ins)["reminders"] == "on"
     assert "not paused" in call(keys, "resume_reminders", **ins)
 

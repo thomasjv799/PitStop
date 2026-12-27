@@ -205,6 +205,7 @@ def authorize(request: Request):
             request.session[FLOW_KEY] = {"asked": asked, "at": int(time.time())}
             notice = f"Sign in to connect {known[0]}."
         else:
+            request.session.pop(FLOW_KEY, None)     # an earlier one, for another app
             notice = f"Sign in, then go back to {known[0]} and connect again."
         return go_back("/login", notice=notice)
     user = auth.require_approved(request)

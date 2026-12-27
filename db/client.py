@@ -99,6 +99,36 @@ def dsn_warning(dsn: str) -> Optional[str]:
     return _DIRECT_HOST_HINT if _DIRECT_HOST.search(dsn or "") else None
 
 
+class _WaitingPool(pgpool.ThreadedConnectionPool):
+    """Waits for a connection when all are in use, instead of failing at once.
+
+    A serverless instance has two, and a page, a token refresh and a few tool
+    calls can easily arrive together."""
+
+    WAIT = 5        # seconds
+
+    def __init__(self, minconn, maxconn, *args, **kwargs):
+        self._free = threading.BoundedSemaphore(maxconn)
+        super().__init__(minconn, maxconn, *args, **kwargs)
+
+    def getconn(self, key=None):
+        # Released in putconn.  pylint: disable-next=consider-using-with
+        if not self._free.acquire(timeout=self.WAIT):
+            # The type every caller already reads as "unavailable just now".
+            raise psycopg2.OperationalError("every database connection is busy; try again")
+        try:
+            return super().getconn(key)
+        except BaseException:
+            self._free.release()
+            raise
+
+    def putconn(self, conn=None, key=None, close=False):
+        try:
+            super().putconn(conn, key, close)
+        finally:
+            self._free.release()
+
+
 def _get_pool():
     global _POOL
     if _POOL is None:
@@ -116,7 +146,7 @@ def _get_pool():
                 if warning:
                     logger.warning(warning)
                 try:
-                    _POOL = pgpool.ThreadedConnectionPool(
+                    _POOL = _WaitingPool(
                         minconn=env_int("DB_POOL_MIN", 1),
                         maxconn=env_int("DB_POOL_MAX", 8),
                         dsn=dsn,
@@ -700,8 +730,10 @@ def count_pending_web_users() -> int:
 def set_web_user_approved(subject: str, approved: bool, by: str) -> bool:
     sql = """
         UPDATE web_users
-        SET approved_at = CASE WHEN %(ok)s THEN now() ELSE NULL END,
-            approved_by = CASE WHEN %(ok)s THEN %(by)s ELSE NULL END
+        -- Approving twice changes nothing: calendar links and connected
+        -- assistants belong to one approval and end with it.
+        SET approved_at = CASE WHEN %(ok)s THEN COALESCE(approved_at, now()) END,
+            approved_by = CASE WHEN %(ok)s THEN COALESCE(approved_by, %(by)s) END
         WHERE subject = %(sub)s
     """
     with _conn() as conn:

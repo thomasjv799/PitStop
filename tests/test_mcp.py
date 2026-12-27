@@ -146,6 +146,13 @@ def test_signing_in_half_way_comes_back_to_the_question(client):
         assert client.get("/auth/callback").headers["location"] == "/pending"
 
 
+def test_an_older_question_does_not_come_back_instead(client):
+    client.get("/oauth/authorize", params=ASK)
+    client.get("/oauth/authorize", params={**ASK, "state": "x" * 2000})
+    with patch("web.sso_mock.complete", return_value={"approved": True}):
+        assert client.get("/auth/callback").headers["location"] == "/"
+
+
 def ticket(client, **change):
     text = client.get("/oauth/authorize", params={**ASK, **change}).text
     return text.split('name="ticket" value="')[1].split('"')[0]
