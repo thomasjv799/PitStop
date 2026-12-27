@@ -6,7 +6,7 @@
 <div class="pagehead">
   <div>
     <h1>Connections</h1>
-    <div class="sub">Ask Claude about your fleet, and let it record renewals if you want.</div>
+    <div class="sub">Ask Claude, ChatGPT or another assistant about your fleet, and let it record renewals if you want.</div>
   </div>
 </div>
 
@@ -29,24 +29,24 @@
   {% for c in connections %}
   <section class="calendar-part connection">
     <div>
-      <h2>{{ c.name }}</h2>
+      <h2>{{ c.app[0] }}</h2>
       <p class="sub">{{ "Can see your fleet and make changes" if c.can_write else "Can see your fleet" }}.
-        Connected {{ c.connected }}{% if c.used %}, last used {{ c.used }}{% endif %}.</p>
+        {% if c.app[1] and c.app[1] != c.app[0] %}Answers go to {{ c.app[1] }}. {% endif %}Connected {{ c.connected }}{% if c.used %}, last used {{ c.used }}{% endif %}.</p>
     </div>
     <form method="post" action="/connections/{{ c.id }}/disconnect">
-      <button class="btn" type="submit" aria-label="Disconnect {{ c.name }}, connected {{ c.connected }}">Disconnect</button>
+      <button class="btn" type="submit" aria-label="Disconnect {{ c.app[0] }}, connected {{ c.connected }}">Disconnect</button>
     </form>
   </section>
   {% else %}
   <section class="calendar-part">
     <h2>Nothing is connected</h2>
-    <p class="sub">Add PitStop to Claude with the address below.</p>
+    <p class="sub">Add PitStop to your assistant with the address below.</p>
   </section>
   {% endfor %}
 
   <section class="calendar-part">
-    <h2 id="address-title">Connect Claude</h2>
-    <p class="sub">Give Claude this address. It will bring you back here to sign in and choose what it may do.</p>
+    <h2 id="address-title">Connect an assistant</h2>
+    <p class="sub">Works with any app that supports remote MCP servers. It will bring you back here to sign in and choose what it may do.</p>
     <div class="copyrow">
       <input class="input" id="mcp-address" type="text" readonly value="{{ address }}"
              aria-labelledby="address-title" spellcheck="false">
@@ -54,20 +54,16 @@
     </div>
   </section>
 
+  {% for name, steps, command in guides %}
   <section class="calendar-part">
-    <h2>Claude app or website</h2>
-    <ol class="steps">
-      <li>In Claude, open Settings, then Connectors.</li>
-      <li>Add a custom connector and paste the address.</li>
-      <li>Choose Connect.</li>
-    </ol>
-    <p class="sub">This only works when PitStop is on the public internet.</p>
+    <h2>{{ name }}</h2>
+    <p class="sub">{{ steps }}</p>
+    {% if command %}<p class="codeline"><code>{{ command }}</code></p>{% endif %}
   </section>
-
+  {% endfor %}
   <section class="calendar-part">
-    <h2>Claude Code</h2>
-    <p class="sub">Run this, then type <code>/mcp</code> in Claude Code and sign in.</p>
-    <p class="codeline"><code>claude mcp add --transport http pitstop {{ address }}</code></p>
+    <p class="sub">Apps on the web can only reach PitStop when it is on the public internet. Companies move these
+      menus around, so look for “connectors”, “plugins” or “MCP” if a step does not match.</p>
   </section>
 </div>
 {% endif %}

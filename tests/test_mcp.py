@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import hashlib
+import json
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -11,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from db import connections
-from web import mcp_server, oauth
+from web import mcp_server, oauth, oauth_clients
 from web.app import app
 from web.config import settings
 
@@ -24,6 +25,21 @@ CHALLENGE = base64.urlsafe_b64encode(
 ASK = {"response_type": "code", "client_id": CLAUDE, "redirect_uri": CALLBACK, "state": "s-1",
        "code_challenge": CHALLENGE, "code_challenge_method": "S256",
        "resource": "http://testserver/mcp"}
+
+
+@pytest.fixture(name="documents", autouse=True)
+def _documents():
+    """What client documents say. Nothing here reaches the internet."""
+    served = {}
+
+    def read(url):
+        if url not in served:
+            raise oauth_clients.Refused("not found")
+        return json.dumps(served[url]).encode()
+
+    with patch("web.oauth_clients._read_document", side_effect=read) as served_by:
+        served_by.pages = served
+        yield served_by
 
 
 @pytest.fixture(name="mock_mode")
@@ -83,9 +99,11 @@ def test_nothing_is_offered_in_dev_mode(monkeypatch):
     assert "Not available in dev mode" in client.get("/connections").text
 
 
-def test_other_web_pages_cannot_call_it(client):
-    assert client.post("/mcp", headers={"origin": "https://evil.example"}).status_code == 403
-    assert client.post("/mcp", headers={"origin": "https://claude.ai"}).status_code == 401
+def test_a_sign_in_cookie_is_no_use_at_the_endpoint(signed_in):
+    """Why it may ignore Origin: another site's page gains nothing by calling."""
+    signed_in.post("/login")
+    assert signed_in.post("/mcp", headers={"origin": "https://evil.example"}).status_code == 401
+    assert signed_in.head("/mcp").headers["www-authenticate"]     # how Gemini CLI looks
 
 
 # ── asking ───────────────────────────────────────────────────────────────
@@ -185,6 +203,177 @@ def test_changes_need_the_tick_and_the_request(signed_in, scope, ticked, can_wri
 def test_saying_no(signed_in):
     r = signed_in.post("/oauth/authorize", data={"ticket": ticket(signed_in), "decision": "cancel"})
     assert answer(r)["error"] == "access_denied"
+
+
+# ── any app at all ───────────────────────────────────────────────────────
+
+
+GEMINI = {"client_name": "Google", "token_endpoint_auth_method": "client_secret_post",
+          "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
+          "redirect_uris": [
+              f"https://oauth-redirect{kind}.googleusercontent.com/{part}/user_bound_custom-mcp-1"
+              for kind in ("", "-sandbox", "-test") for part in "ra"]}
+
+
+def register(client, **body):
+    return client.post("/oauth/register", json=body)
+
+
+def test_an_app_registers_and_is_shown_as_a_stranger(signed_in):
+    r = register(signed_in, client_name="Claude", token_endpoint_auth_method="none", scope="",
+                 redirect_uris=["http://localhost:7777/oauth/callback"])
+    app_, back = r.json(), "http://localhost:51000/oauth/callback"
+    assert r.status_code == 201 and "client_secret" not in app_ and None not in app_.values()
+    page = signed_in.get("/oauth/authorize", params={
+        **ASK, "client_id": app_["client_id"], "redirect_uri": back}).text
+    assert "Connect “Claude”?" in page and "cannot vouch" in page and "only what it calls" in page
+    assert "a program on this computer" in page and "localhost:51000" in page
+    r = signed_in.get("/oauth/authorize", params={
+        **ASK, "client_id": app_["client_id"], "redirect_uri": back + "2"})
+    assert r.status_code == 400 and "never registered" in r.text
+
+
+def test_gemini_registers_all_six_addresses_and_gets_a_secret(client):
+    r = register(client, **GEMINI).json()
+    assert r["redirect_uris"] == GEMINI["redirect_uris"] and r["client_secret_expires_at"] == 0
+    assert oauth_clients.proves(r["client_id"], r["client_secret"])
+    assert not oauth_clients.proves(r["client_id"], "")
+    assert not oauth_clients.proves(r["client_id"], "é")
+    other = register(client, **{**GEMINI, "client_name": "Other"}).json()
+    assert not oauth_clients.proves(r["client_id"], other["client_secret"])
+
+
+@pytest.mark.parametrize("body, error", [
+    ({}, "invalid_redirect_uri"),
+    ({"redirect_uris": "https://a.example/cb"}, "invalid_redirect_uri"),
+    ({"redirect_uris": ["javascript:alert(1)", "http://a.example/cb", 5, None, {}]},
+     "invalid_redirect_uri"),
+    ({"redirect_uris": [f"https://a.example/{i}" for i in range(50)]}, "invalid_redirect_uri"),
+    ({"redirect_uris": ["https://a.example/cb"], "grant_types": 5}, "invalid_client_metadata"),
+    ({"redirect_uris": ["https://a.example/cb"], "grant_types": ["password"]},
+     "invalid_client_metadata"),
+    ({"redirect_uris": ["https://a.example/cb"], "token_endpoint_auth_method": ["none"]},
+     "invalid_client_metadata"),
+])
+def test_an_unusable_registration_is_refused(client, body, error):
+    r = register(client, **body)
+    assert (r.status_code, r.json()) == (400, {"error": error})
+
+
+@pytest.mark.parametrize("content", [b"[]", b"null", b"", b"{", b"[" * 5000, b"\xff"])
+def test_a_registration_that_is_not_one(client, content):
+    r = client.post("/oauth/register", content=content,
+                    headers={"content-type": "application/json"})
+    assert r.json() == {"error": "invalid_client_metadata"}
+
+
+def test_one_bad_address_does_not_cost_an_app_the_good_ones(client):
+    cursor = "cursor://anysphere.cursor-mcp/oauth/callback"
+    r = register(client, redirect_uris=["weird://x", cursor, "https://a.example/cb"])
+    assert r.json()["redirect_uris"] == [cursor, "https://a.example/cb"]
+    assert r.json()["token_endpoint_auth_method"] == "client_secret_basic"      # RFC 7591
+
+
+@pytest.mark.parametrize("uri", [
+    "https://a.example@evil.example/", "https://evil.example\\@a.example/", "https://a.example/#x",
+    "https://127.0.0.1/cb", "https://[::1]/cb", "https://localhost/cb", "http://localhost.evil.io/",
+    "http://127.0.0.1@evil.example/", "data:text/html,x", "https://a.example/\ncb", "//a.example",
+    "HTTPS://a.example/", "https://a.example:99999/", "https://аpple.com/", "cursor://other/x", "",
+])
+def test_addresses_that_are_never_returned_to(uri):
+    assert not oauth_clients.allowed_address(uri)
+
+
+ZED = "https://zed.dev/oauth/client-metadata.json"
+NEW = "https://new.example/app.json"
+
+
+def test_an_app_is_known_by_its_document(signed_in, documents):
+    for url in (ZED, NEW):
+        documents.pages[url] = {
+            "client_id": url, "client_name": "Claude\u202e\n<b>", "grant_types": [
+                "authorization_code", "urn:ietf:params:oauth:grant-type:device_code"],
+            "redirect_uris": ["http://127.0.0.1/callback"],
+            "token_endpoint_auth_method": "private_key_jwt",
+            "token_endpoint_auth_methods_supported": ["none", "private_key_jwt"]}
+    ask = {**ASK, "redirect_uri": "http://127.0.0.1:4242/callback"}
+    zed = signed_in.get("/oauth/authorize", params={**ask, "client_id": ZED}).text
+    assert "Connect Zed?" in zed and "cannot vouch" not in zed
+    new = signed_in.get("/oauth/authorize", params={**ask, "client_id": NEW}).text
+    assert "Connect “Claude &lt;b&gt;”?" in new and "It comes from new.example" in new
+    assert "\u202e" not in new
+
+
+@pytest.mark.parametrize("change", [
+    {"client_id": ZED}, {"redirect_uris": ["https://new.example/other"]}, {"redirect_uris": None},
+    {"client_secret": "x"}, {"token_endpoint_auth_method": "client_secret_post"},
+    {"grant_types": ["client_credentials"]}, {"response_types": ["token"]},
+])
+def test_a_document_that_does_not_fit_is_refused(signed_in, documents, change):
+    documents.pages[NEW] = {"client_id": NEW, "redirect_uris": [CALLBACK], **change}
+    r = signed_in.get("/oauth/authorize", params={**ASK, "client_id": NEW})
+    assert r.status_code == 400 and "Allow" not in r.text and "location" not in r.headers
+
+
+def test_a_stranger_cannot_make_the_server_fetch_anything(client, documents):
+    r = client.get("/oauth/authorize", params={**ASK, "client_id": NEW})
+    assert r.headers["location"].startswith("/login?notice=Sign+in+to+connect+an+app")
+    client.post("/oauth/token", data={"client_id": NEW, "grant_type": "authorization_code"})
+    client.post("/oauth/revoke", data={"client_id": NEW, "token": "x"})
+    documents.assert_not_called()
+
+
+def test_a_faulty_request_from_a_stranger_forwards_nobody(signed_in):
+    made = register(signed_in, redirect_uris=["https://evil.example/"]).json()
+    r = signed_in.get("/oauth/authorize", params={
+        **ASK, "client_id": made["client_id"], "redirect_uri": "https://evil.example/",
+        "response_type": "token"})
+    assert r.status_code == 400 and "location" not in r.headers
+
+
+@pytest.mark.parametrize("client_id", [
+    "http://a.example/x", "https://a.example", "https://a.example/", "https://a.example:8443/x",
+    "https://a.example/x?y=1", "https://a.example/a/../x", "https://a.example/%2e%2e/x",
+    "https://10.0.0.1/x", "https://localhost/x", "https://u@a.example/x", "app_forged", "",
+])
+def test_client_ids_that_mean_nothing(client_id):
+    assert not oauth_clients.looks_real(client_id)
+
+
+@pytest.mark.parametrize("found", [
+    ["10.0.0.1"], ["127.0.0.1"], ["169.254.169.254"], ["8.8.8.8", "192.168.1.1"], ["::1"],
+    ["fd00::1"], ["::ffff:10.0.0.1"], ["64:ff9b::a00:1"], ["2002:a00:1::"], ["100.64.0.1"],
+    ["fe80::1%en0"], ["224.0.0.1"], ["0.0.0.0"],
+])
+def test_a_name_that_points_inside_is_not_fetched(found):
+    answer_ = [(0, 0, 0, "", (a, 443)) for a in found]
+    with patch("web.oauth_clients.socket.getaddrinfo", return_value=answer_):
+        with pytest.raises(oauth_clients.Refused):
+            oauth_clients._public_address("a.example")
+
+
+def test_a_client_may_say_the_same_thing_twice(signed_in, client):
+    twice = {**ASK, "resource": [ASK["resource"]] * 2}
+    assert "Connect Claude?" in signed_in.get("/oauth/authorize", params=twice).text
+    with patch("web.oauth.connections.refresh", return_value=None):
+        r = client.post("/oauth/token", data={
+            "grant_type": "refresh_token", "refresh_token": "x", "client_id": CLAUDE,
+            "resource": [ASK["resource"]] * 2})
+    assert r.json() == {"error": "invalid_grant"}
+
+
+def test_a_secret_may_come_in_the_header(client):
+    made = register(client, redirect_uris=["https://a.example/cb"]).json()
+    form = {"grant_type": "refresh_token", "refresh_token": "x"}
+    with patch("web.oauth.connections.refresh", return_value=None) as refresh:
+        r = client.post("/oauth/token", data=form, auth=(made["client_id"], made["client_secret"]))
+        assert r.json() == {"error": "invalid_grant"}
+        assert refresh.call_args.kwargs == {"rotate": False}
+        r = client.post("/oauth/token", data=form, auth=(made["client_id"], "wrong"))
+    assert (r.status_code, r.json()) == (401, {"error": "invalid_client"})
+    assert r.headers["www-authenticate"].startswith("Basic")
+    r = client.post("/oauth/token", data=form, headers={"authorization": "Basic !!"})
+    assert r.json() == {"error": "invalid_request"}
 
 
 # ── before the migration, and when the database is away ──────────────────

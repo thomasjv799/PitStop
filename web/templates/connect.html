@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_mark.html" import mark %}
 {% from "_icons.html" import icon %}
-{% block title %}{{ "Could not connect" if problem else "Connect " ~ client }} · PitStop{% endblock %}
+{% block title %}{{ "Could not connect" if problem else "Connect " ~ client.name }} · PitStop{% endblock %}
 
 {# The one question behind every connected assistant. It says who is asking,
    where the answer goes, and exactly what a yes allows. #}
@@ -14,7 +14,7 @@
     <p class="gatelead">{{ problem }}</p>
     <a class="btn btn-block" href="/">Go to PitStop</a>
     {% else %}
-    <h1>Connect {{ client }}?</h1>
+    <h1>Connect {{ client.name if client.known else "“" ~ client.name ~ "”" }}?</h1>
     <p class="gatelead">It will act as you, <b>{{ user.email or user.name }}</b>.</p>
 
     <form method="post" action="/oauth/authorize">
@@ -27,12 +27,18 @@
           documents, pause or resume reminders, and add costs.</span></span></label>
         {% endif %}
       </div>
-      <p class="hint">It can never delete or archive a vehicle, or manage people.</p>
+      <p class="hint">It can never delete or archive a vehicle, or manage people. What it reads goes to
+        the company that makes it.</p>
+      {% if not client.known %}
+      <p class="linknote">{{ icon("warning", 17) }}<span><b>PitStop cannot vouch for this app.</b>
+        {% if client.site %}It comes from {{ client.site }}.{% else %}The name is only what it calls itself.{% endif %}
+        Allow it only if you started this yourself just now.</span></p>
+      {% endif %}
       {% if local %}
       <p class="linknote">{{ icon("warning", 17) }}<span>The answer goes to a program on this computer
-        ({{ host }}). Only allow this if you just started it from {{ client }}.</span></p>
+        ({{ host }}). Only allow this if you just started it from {{ client.name }}.</span></p>
       {% else %}
-      <p class="linknote">{{ icon("external", 17) }}<span>You will go back to {{ host }}.</span></p>
+      <p class="linknote">{{ icon("external", 17) }}<span>Access goes to <b>{{ host }}</b>.</span></p>
       {% endif %}
       <div class="gateacts">
         <button class="btn btn-primary" type="submit" name="decision" value="allow">Allow</button>
