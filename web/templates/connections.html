@@ -1,0 +1,93 @@
+{% extends "_shell.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Connections · PitStop{% endblock %}
+
+{% block main %}
+<div class="pagehead">
+  <div>
+    <h1>Connections</h1>
+    <div class="sub">Ask Claude about your fleet, and let it record renewals if you want.</div>
+  </div>
+</div>
+
+{% if state == "off" %}
+<div class="card form calendar"><section class="calendar-part">
+  <h2>Not available in dev mode</h2>
+  <p class="sub">Dev mode signs in whoever asks. Use a real sign-in, or <code>AUTH_MODE=mock</code> to try this out.</p>
+</section></div>
+{% elif state == "missing" %}
+<div class="card form calendar"><section class="calendar-part">
+  <h2>Not set up yet</h2>
+  {% if user.role == 'admin' %}
+  <p class="sub">The database needs one more step. Run <code>db/migrations/011_mcp_connections.sql</code>.</p>
+  {% else %}
+  <p class="sub">An administrator has to finish setting this up.</p>
+  {% endif %}
+</section></div>
+{% else %}
+<div class="card form calendar">
+  {% for c in connections %}
+  <section class="calendar-part connection">
+    <div>
+      <h2>{{ c.name }}</h2>
+      <p class="sub">{{ "Can see your fleet and make changes" if c.can_write else "Can see your fleet" }}.
+        Connected {{ c.connected }}{% if c.used %}, last used {{ c.used }}{% endif %}.</p>
+    </div>
+    <form method="post" action="/connections/{{ c.id }}/disconnect">
+      <button class="btn" type="submit" aria-label="Disconnect {{ c.name }}, connected {{ c.connected }}">Disconnect</button>
+    </form>
+  </section>
+  {% else %}
+  <section class="calendar-part">
+    <h2>Nothing is connected</h2>
+    <p class="sub">Add PitStop to Claude with the address below.</p>
+  </section>
+  {% endfor %}
+
+  <section class="calendar-part">
+    <h2 id="address-title">Connect Claude</h2>
+    <p class="sub">Give Claude this address. It will bring you back here to sign in and choose what it may do.</p>
+    <div class="copyrow">
+      <input class="input" id="mcp-address" type="text" readonly value="{{ address }}"
+             aria-labelledby="address-title" spellcheck="false">
+      <button class="btn btn-primary" type="button" id="copy-address">{{ icon("link", 17) }}Copy address</button>
+    </div>
+  </section>
+
+  <section class="calendar-part">
+    <h2>Claude app or website</h2>
+    <ol class="steps">
+      <li>In Claude, open Settings, then Connectors.</li>
+      <li>Add a custom connector and paste the address.</li>
+      <li>Choose Connect.</li>
+    </ol>
+    <p class="sub">This only works when PitStop is on the public internet.</p>
+  </section>
+
+  <section class="calendar-part">
+    <h2>Claude Code</h2>
+    <p class="sub">Run this, then type <code>/mcp</code> in Claude Code and sign in.</p>
+    <p class="codeline"><code>claude mcp add --transport http pitstop {{ address }}</code></p>
+  </section>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if state == "ready" %}
+<script>
+document.getElementById("copy-address").addEventListener("click", async function () {
+  var field = document.getElementById("mcp-address");
+  try {
+    await navigator.clipboard.writeText(field.value);
+    PitStop.toast("Address copied");
+  } catch (e) {
+    // There is no clipboard on a plain http address, so leave it one keystroke away.
+    field.focus();
+    field.select();
+    PitStop.toast("Press copy on your keyboard, or hold the address to copy it");
+  }
+});
+</script>
+{% endif %}
+{% endblock %}

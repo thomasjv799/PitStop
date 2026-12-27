@@ -11,7 +11,7 @@ import logging
 import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 import psycopg2
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -21,7 +21,7 @@ from itsdangerous import BadSignature, URLSafeSerializer
 from db import client as db
 from web import auth, service
 from web.config import DOCUMENTS, settings
-from web.pages import page, today
+from web.pages import origin, page, today
 
 logger = logging.getLogger(__name__)
 
@@ -94,19 +94,6 @@ def _may_read(token: str) -> bool:
     )
 
 
-def _origin(request: Request) -> str:
-    """Where a calendar app can reach us.
-
-    Behind a proxy that ends TLS the request looks like http://. The registered
-    callback has the real address, except in mock mode, where it may name a
-    different deployment.
-    """
-    if settings.is_oidc and settings.oidc_redirect_uri:
-        parts = urlsplit(settings.oidc_redirect_uri)
-        return f"{parts.scheme}://{parts.netloc}"
-    return str(request.base_url).rstrip("/")
-
-
 # ── the calendar file (RFC 5545) ─────────────────────────────────────────
 
 
@@ -134,7 +121,7 @@ def _ics_date(day: date) -> str:
     return day.isoformat().replace("-", "")
 
 
-def _event(row: dict, cell: dict, origin: str, stamp: str) -> list[str]:
+def _event(row: dict, cell: dict, site: str, stamp: str) -> list[str]:
     snoozed = cell["status"] == "snoozed"
     note = f"Registration {row['registration_number']}"
     if snoozed:
@@ -159,7 +146,7 @@ def _event(row: dict, cell: dict, origin: str, stamp: str) -> list[str]:
     return lines + [
         f"SUMMARY:{_ics_text(title + (' (snoozed)' if snoozed else ''))}",
         f"DESCRIPTION:{_ics_text(note)}",
-        f"URL:{origin}/vehicles/{quote(row['registration_number'], safe='')}",
+        f"URL:{site}/vehicles/{quote(row['registration_number'], safe='')}",
         "TRANSP:TRANSPARENT",
         # No VALARM. The sweep already sends reminders, and an alarm here would
         # ring on every device of every subscriber, snoozed or not.
@@ -167,7 +154,7 @@ def _event(row: dict, cell: dict, origin: str, stamp: str) -> list[str]:
     ]
 
 
-def build_calendar(rows: Iterable[dict], origin: str, now: datetime) -> str:
+def build_calendar(rows: Iterable[dict], site: str, now: datetime) -> str:
     """Every dated document as an all-day event."""
     stamp = now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     lines = [
@@ -182,7 +169,7 @@ def build_calendar(rows: Iterable[dict], origin: str, now: datetime) -> str:
     for row in rows:
         for cell in row["cells"]:
             if cell["date"]:
-                lines += _event(row, cell, origin, stamp)
+                lines += _event(row, cell, site, stamp)
     lines.append("END:VCALENDAR")
     return "".join(f"{_fold(line)}\r\n" for line in lines)
 
@@ -190,7 +177,7 @@ def build_calendar(rows: Iterable[dict], origin: str, now: datetime) -> str:
 @router.get("/calendar", response_class=HTMLResponse)
 def calendar(request: Request, user: dict = Depends(auth.require_approved)):
     """The page that hands out the link."""
-    link = f"{_origin(request)}/calendar/{feed_token(user)}.ics"
+    link = f"{origin(request)}/calendar/{feed_token(user)}.ics"
     response = page(
         request, "calendar.html", "timeline", user=user, link=link,
         webcal=f"webcal://{link.split('://', 1)[1]}",
@@ -217,7 +204,7 @@ def calendar_feed(request: Request, token: str):
         logger.error("database unavailable for a calendar feed (%s)", type(exc).__name__)
         return Response(status_code=503, headers={"Retry-After": "3600"})
     return Response(
-        build_calendar(rows, _origin(request), datetime.now(timezone.utc)),
+        build_calendar(rows, origin(request), datetime.now(timezone.utc)),
         media_type="text/calendar; charset=utf-8",
         headers={
             "Content-Disposition": 'inline; filename="pitstop.ics"',

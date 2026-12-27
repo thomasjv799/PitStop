@@ -21,7 +21,9 @@ import psycopg2
 
 from db import client as db
 from utils import email_digest, redact
-from web import auth, costs, exports, health, palette, service, sso_mock
+from web import (
+    auth, costs, exports, health, mcp_server, oauth, palette, service, sso_mock,
+)
 from web.config import (
     DOCUMENTS, LONG_LABELS, TIMELINE_FUTURE, TIMELINE_PAST, settings,
 )
@@ -51,6 +53,8 @@ app.include_router(sso_mock.router)
 app.include_router(costs.router)
 app.include_router(exports.router)
 app.include_router(palette.router)
+app.include_router(oauth.router)
+app.router.routes.append(mcp_server.route)
 
 
 def _plain_page(title: str, body: str, status_code: int = 503) -> HTMLResponse:
@@ -187,6 +191,8 @@ async def start_login(request: Request, email: str = Form("")):
 async def callback(request: Request):
     if not (settings.is_oidc or settings.mock_sso_active):
         return RedirectResponse("/login", status_code=status.HTTP_303_SEE_OTHER)
+    # Read first: signing in empties the session.
+    connecting = oauth.resume(request.session)
     try:
         if settings.mock_sso_active:
             result = sso_mock.complete(request)
@@ -210,7 +216,7 @@ async def callback(request: Request):
             "/login?error=Sign-in+failed.+Please+try+again.",
             status_code=status.HTTP_303_SEE_OTHER,
         )
-    destination = "/" if result["approved"] else "/pending"
+    destination = (connecting or "/") if result["approved"] else "/pending"
     return RedirectResponse(destination, status_code=status.HTTP_303_SEE_OTHER)
 
 

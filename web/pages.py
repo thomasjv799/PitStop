@@ -7,7 +7,7 @@ importing the application that registers it.
 import logging
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import HTTPException, Request, status
 from fastapi.responses import RedirectResponse
@@ -39,6 +39,19 @@ def today() -> date:
     # The owners are in India and the hosted app runs on UTC, which is still
     # yesterday there until 05:30.
     return datetime.now(INDIA).date()
+
+
+def origin(request: Request) -> str:
+    """Where the outside world can reach us.
+
+    Behind a proxy that ends TLS the request looks like http://. The registered
+    callback has the real address, except in mock mode, where it may name a
+    different deployment.
+    """
+    if settings.is_oidc and settings.oidc_redirect_uri:
+        parts = urlsplit(settings.oidc_redirect_uri)
+        return f"{parts.scheme}://{parts.netloc}"
+    return str(request.base_url).rstrip("/")
 
 
 def load_fleet(today: date, include_archived: bool = False) -> list[dict]:

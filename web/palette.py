@@ -25,6 +25,8 @@ _ACTIONS = (
     {"label": "Add vehicle", "url": "/vehicles/new", "icon": "plus", "also": "new create"},
     {"label": "Calendar link", "url": "/calendar", "icon": "calendar",
      "also": "subscribe ics apple google"},
+    {"label": "Connections", "url": "/connections", "icon": "plug",
+     "also": "claude ai assistant mcp connect oauth"},
     {"label": "Download fleet as CSV", "url": "/fleet.csv", "icon": "download",
      "also": "export spreadsheet excel"},
     {"label": "Use light theme", "theme": "light", "icon": "sun", "also": "switch appearance"},
