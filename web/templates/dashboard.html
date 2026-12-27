@@ -60,9 +60,12 @@
   {% if upcoming %}
   <h2>Nothing due in the next {{ soon_days }} days</h2>
   <p>{{ nextup(upcoming) }}</p>
+  {% elif dated %}
+  <h2>Nothing else is coming up</h2>
+  <p>Reminders for every date you have recorded are paused.</p>
   {% else %}
   <h2>No dates to watch</h2>
-  <p>None of your vehicles has a document date ahead of it. Open one and add its dates to get reminders.</p>
+  <p>None of your vehicles has a document date recorded. Open one and add its dates to get reminders.</p>
   <a class="btn" href="/fleet">Open the fleet</a>
   {% endif %}
 </div>

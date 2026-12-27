@@ -335,6 +335,12 @@ def next_due(rows: Iterable[dict]) -> Optional[dict[str, Any]]:
                  if i["days"] >= 0 and i["status"] != "snoozed"), None)
 
 
+def has_dates(rows: Iterable[dict]) -> bool:
+    """Whether anything is dated at all. With `next_due` empty, this tells "no
+    dates recorded" from "all that is left is paused"."""
+    return any(_documents(rows))
+
+
 # ── the horizon (dashboard) ──────────────────────────────────────────────
 
 
@@ -473,7 +479,8 @@ def timeline_rows(rows: Iterable[dict]) -> list[dict[str, Any]]:
                 **cell,
                 "left": round(timeline_position(days), 2),
                 "clamped": clamped,
-                "text": f"{cell['label']} {when}",
+                # Grey alone would leave a pause to colour.
+                "text": f"{cell['label']} {when}" + (" paused" if cell["status"] == "snoozed" else ""),
             })
         if marks:
             marks.sort(key=lambda m: m["days"])

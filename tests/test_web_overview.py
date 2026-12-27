@@ -138,6 +138,17 @@ def test_no_two_chips_in_a_lane_overlap_or_leave_the_rail(days):
         assert all(a[1] <= b[0] for a, b in zip(spans, spans[1:]))
 
 
+def test_a_paused_chip_says_so_and_still_does_not_overlap():
+    rows = fleet(veh(1, -400, -400, 60, 61, 62), snoozes=[pause(1, f) for f in FIELDS])
+    row = service.timeline_rows(rows)[0]
+    assert all(m["text"].endswith(" paused") for m in row["marks"])
+    assert all(m["start"] >= 0 and m["end"] <= 100 for m in row["marks"])
+    for a in row["marks"]:
+        for b in row["marks"]:
+            if a is not b and a["lane"] == b["lane"]:
+                assert a["end"] <= b["start"] or b["end"] <= a["start"]
+
+
 def test_months_are_named_where_they_begin():
     months = service.timeline_months(TODAY)
     assert [m["label"] for m in months] == ["Nov", "Dec", "Jan 2027", "Feb", "Mar"]
@@ -230,6 +241,13 @@ def test_only_paused_documents_is_clear_and_still_offers_to_resume(visit):
     assert 'name="field" value="insurance_valid_until"' in form[1]
     assert "Resume</button>" in form[1]
     assert "Renew Insurance for" not in body
+
+
+@pytest.mark.parametrize("path", ["/", "/timeline"])
+def test_when_every_date_is_paused_no_page_claims_there_are_none(visit, path):
+    body = visit(path, now_veh(1, 200), snoozes=[pause(1, "insurance_valid_until")])
+    assert "every date you have recorded are paused" in body
+    assert "None of your vehicles" not in body
 
 
 def test_each_action_says_what_it_does(visit):

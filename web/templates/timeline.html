@@ -75,6 +75,7 @@
   {{ icon("calendar", 28) }}
   <h2>Nothing in the next {{ future }} days</h2>
   {% if upcoming %}<p>{{ nextup(upcoming) }}</p>
+  {% elif dated %}<p>Reminders for every date you have recorded are paused.</p>
   {% else %}<p>None of your vehicles has a document date recorded.</p>
   <a class="btn" href="/fleet">Open the fleet</a>{% endif %}
 </div>
