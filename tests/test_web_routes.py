@@ -77,7 +77,8 @@ def db_rows():
          patch("web.app.db.get_reminder_offsets", return_value=LOG_ROWS), \
          patch("web.app.db.get_vehicle", side_effect=lambda reg, **k: next(
              (v for v in VEHICLES if v["registration_number"] == reg), None)), \
-         patch("web.app.db.get_last_sweep", return_value=SWEEP):
+         patch("web.app.db.get_last_sweep", return_value=SWEEP), \
+         patch("web.app.db.list_vehicle_costs", return_value=[]):
         yield
 
 
@@ -109,6 +110,9 @@ def test_every_page_redirects_to_sign_in_when_anonymous(client, path):
     ("/vehicles/1/unsnooze", {"field": "pucc_valid_until"}),
     ("/vehicles/KL04AS1371/archive", {"archived": "1"}),
     ("/vehicles/KL04AS1371/delete", {"confirm": "KL04AS1371"}),
+    ("/costs", {"vehicle_id": "1", "field": "pucc_valid_until", "amount": "150",
+                "paid_on": "2026-01-02"}),
+    ("/costs/1/delete", {}),
 ])
 def test_actions_reject_anonymous_writes(client, path, data):
     r = client.post(path, data=data, follow_redirects=False)
@@ -309,12 +313,6 @@ def test_a_paused_document_can_be_resumed_in_one_press(signed_in):
 
 def test_vehicle_detail_404s_for_an_unknown_registration(signed_in):
     assert signed_in.get("/vehicles/NOPE").status_code == 404
-
-
-def test_costs_is_an_honest_stub(signed_in):
-    body = signed_in.get("/costs").text
-    assert "Not built yet" in body
-    assert "KL04AS1371" not in body
 
 
 def test_healthz_needs_no_session_and_names_only_variables(client):

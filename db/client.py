@@ -4,6 +4,7 @@ import re
 import threading
 from contextlib import contextmanager
 from datetime import date
+from decimal import Decimal
 from typing import Optional
 
 import psycopg2
@@ -60,6 +61,11 @@ _ORDER_BY_NEAREST = """ORDER BY LEAST(
 class DatabaseUnavailable(RuntimeError):
     """The database cannot be reached, and it is a configuration problem
     rather than a bug — an unset DSN, or a host nothing can route to."""
+
+
+class CostsTableMissing(RuntimeError):
+    """db/migrations/010_vehicle_costs.sql has not been applied yet. Ordinary
+    for a while after a deploy, because code ships before its migration."""
 
 
 _POOL = None
@@ -534,8 +540,8 @@ def set_vehicle_archived(registration_number: str, archived: bool) -> bool:
 
 
 def delete_vehicle(registration_number: str) -> bool:
-    """Permanently remove a vehicle. reminder_log and reminder_snooze cascade
-    (see db/migrations/004_vehicle_archive_and_delete.sql) — there is no undo."""
+    """Permanently remove a vehicle. reminder_log, reminder_snooze and
+    vehicle_costs cascade (see db/migrations/004 and 010) — there is no undo."""
     with _conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -826,3 +832,54 @@ def delete_notification_recipient(recipient_id: int) -> bool:
                 {"id": recipient_id},
             )
             return cur.rowcount > 0
+
+
+# ── what renewals cost (see 010_vehicle_costs.sql) ───────────────────────
+
+
+@contextmanager
+def _costs_cursor():
+    """A cursor for vehicle_costs. The error is translated outside `_conn`, so
+    the failed transaction is rolled back before the connection is pooled."""
+    try:
+        with _conn() as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+            yield cur
+    except psycopg2.errors.UndefinedTable as exc:
+        raise CostsTableMissing("the vehicle_costs table does not exist") from exc
+
+
+def list_vehicle_costs() -> list[dict]:
+    """Every cost, newest first. Archived vehicles are included on purpose:
+    the money was still spent."""
+    with _costs_cursor() as cur:
+        cur.execute("""
+            SELECT c.id, c.vehicle_id, c.expiry_field, c.amount, c.paid_on, c.note,
+                   c.created_by, c.created_at,
+                   v.registration_number, v.nickname, v.status
+            FROM vehicle_costs c JOIN vehicles v ON v.id = c.vehicle_id
+            ORDER BY c.paid_on DESC, c.id DESC
+        """)
+        return [dict(r) for r in cur.fetchall()]
+
+
+def add_vehicle_cost(
+    vehicle_id: int, expiry_field: str, amount: Decimal, paid_on: date,
+    note: str, created_by: str,
+) -> int:
+    """Record a cost and return its id. Raises ForeignKeyViolation if the
+    vehicle has gone."""
+    with _costs_cursor() as cur:
+        cur.execute("""
+            INSERT INTO vehicle_costs
+                (vehicle_id, expiry_field, amount, paid_on, note, created_by)
+            VALUES (%(vid)s, %(field)s, %(amount)s, %(paid)s, %(note)s, %(by)s)
+            RETURNING id
+        """, {"vid": vehicle_id, "field": expiry_field, "amount": amount,
+              "paid": paid_on, "note": note or None, "by": created_by})
+        return cur.fetchone()["id"]
+
+
+def delete_vehicle_cost(cost_id: int) -> bool:
+    with _costs_cursor() as cur:
+        cur.execute("DELETE FROM vehicle_costs WHERE id = %(id)s", {"id": cost_id})
+        return cur.rowcount > 0

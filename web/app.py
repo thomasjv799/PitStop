@@ -1,4 +1,4 @@
-"""FastAPI app: dashboard, fleet matrix, timeline, vehicle detail, costs stub.
+"""FastAPI app: dashboard, fleet matrix, timeline, vehicle detail.
 
 Every write goes through db/client.py — the same helpers the bot's tools
 call — so the web tier adds no second way to change a vehicle.
@@ -19,7 +19,7 @@ import psycopg2
 
 from db import client as db
 from utils import email_digest, redact
-from web import auth, service, sso_mock
+from web import auth, costs, service, sso_mock
 from web.config import (
     DOCUMENTS, LONG_LABELS, TIMELINE_FUTURE, TIMELINE_PAST, settings,
 )
@@ -46,6 +46,7 @@ app.add_middleware(
 )
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 app.include_router(sso_mock.router)
+app.include_router(costs.router)
 
 
 def _plain_page(title: str, body: str) -> HTMLResponse:
@@ -383,12 +384,6 @@ def vehicle_detail(
     )
 
 
-@app.get("/costs", response_class=HTMLResponse)
-def costs(request: Request, user: dict = Depends(auth.require_approved)):
-    """Placeholder. Reads nothing — see CLAUDE.md for where this is going."""
-    return page(request, "costs.html", "costs", user=user)
-
-
 @app.get("/pending", response_class=HTMLResponse)
 def pending(request: Request):
     """Signed in, not yet approved. The only page such an account can see."""
@@ -560,6 +555,7 @@ def renew(
     registration: str,
     field: str = Form(...),
     new_date: str = Form(...),
+    cost: str = Form(""),
     back: str = Form("/"),
     user: dict = Depends(auth.require_approved),
 ):
@@ -568,22 +564,33 @@ def renew(
     Writing a new date is all that is needed to restart the reminder cycle:
     reminder_log is keyed on the expiry date, so rows against the old date
     stop matching and the sweep begins again at −7d.
+
+    The cost is optional and checked first, so a typo in it changes nothing.
+    It is saved second and separately: failing to save it never undoes, or
+    hides, a renewal that happened.
     """
     check_field(field)
     try:
         parsed = date.fromisoformat(new_date)
     except ValueError:
         return go_back(back, error=f"{new_date!r} is not a valid date.")
+    amount, problem = costs.parse_amount(cost)
+    if problem:
+        return go_back(back, error=f"Nothing was renewed. Check the cost: {problem}")
 
     if not db.update_vehicle_field(registration, field, parsed.isoformat()):
         return go_back(back, error=f"No vehicle {registration}.")
 
     logger.info("%s renewed %s.%s to %s", auth.actor(user), redact.reg(registration),
                 field, parsed)
-    return go_back(back, notice=(
-        f"{LONG_LABELS[field]} for {registration} now expires "
-        f"{service.format_long_date(parsed)}."
-    ))
+    notice = (f"{LONG_LABELS[field]} for {registration} now expires "
+              f"{service.format_long_date(parsed)}.")
+    if amount is None:
+        return go_back(back, notice=notice)
+    not_saved = costs.record_renewal(registration, field, amount, auth.actor(user))
+    if not_saved:
+        return go_back(back, notice=notice, error=not_saved)
+    return go_back(back, notice=f"{notice} {costs.format_rupees(amount)} added to costs.")
 
 
 @app.post("/vehicles/{vehicle_id}/snooze")
@@ -651,7 +658,7 @@ def delete(
     confirm: str = Form(""),
     user: dict = Depends(auth.require_approved),
 ):
-    """Permanently remove a vehicle and its reminder history.
+    """Permanently remove a vehicle, its reminder history and its costs.
 
     The typed registration must match — this is the one action in the app
     with no undo, and a misplaced click should not be enough to trigger it.
@@ -664,4 +671,4 @@ def delete(
     if not db.delete_vehicle(registration):
         return go_back("/fleet", error=f"No vehicle {registration}.")
     logger.warning("%s permanently deleted %s", auth.actor(user), redact.reg(registration))
-    return go_back("/fleet", notice=f"{registration} and its reminder history were deleted.")
+    return go_back("/fleet", notice=f"{registration}, its reminder history and any costs were deleted.")

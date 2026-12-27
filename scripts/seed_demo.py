@@ -41,6 +41,27 @@ VEHICLES = (
 FIELDS = ("insurance_valid_until", "pucc_valid_until", "fitness_valid_until",
           "mv_tax_valid_until", "permit_valid_until")
 
+# registration, document, days ago, rupees, note. Spread so that there are at
+# least two calendar years whatever today is, and never a date in the future.
+COSTS = (
+    ("XX00AE5005", "permit_valid_until", 0, "2500", "Tourist permit"),
+    ("XX00AA1001", "mv_tax_valid_until", 38, "6850", None),
+    ("XX00AF6006", "insurance_valid_until", 45, "24310.50", "Zero depreciation cover"),
+    ("XX00AD4004", "pucc_valid_until", 49, "150", None),
+    ("XX00AE5005", "insurance_valid_until", 96, "31200", None),
+    ("XX00AG7007", "mv_tax_valid_until", 121, "8900", None),
+    ("XX00AE5005", "fitness_valid_until", 160, "1450", "Includes the retest"),
+    ("XX00AA1001", "insurance_valid_until", 229, "14275", None),
+    ("XX00AD4004", "insurance_valid_until", 285, "38640", None),
+    ("XX00AB2002", "insurance_valid_until", 295, "19980", None),
+    ("XX00AC3003", "insurance_valid_until", 362, "3120", None),
+    ("XX00AG7007", "insurance_valid_until", 400, "21750", None),
+    ("XX00AE5005", "insurance_valid_until", 461, "28900", None),
+    ("XX00AH8008", "insurance_valid_until", 470, "9400", "Last year before it was put away"),
+    ("XX00AA1001", "insurance_valid_until", 594, "13100", None),
+    ("XX00AD4004", "insurance_valid_until", 650, "35200", None),
+)
+
 # subject, email, name, role, approved. The mock| subjects belong to the dummy
 # SSO provider; the administrator has to exist here because that provider can
 # never create one.
@@ -53,6 +74,15 @@ ACCOUNTS = (
 
 def _after(today: date, days: Optional[int]) -> Optional[date]:
     return None if days is None else today + timedelta(days=days)
+
+
+def seed_costs(cur, today: date) -> None:
+    cur.executemany(
+        """INSERT INTO vehicle_costs
+               (vehicle_id, expiry_field, amount, paid_on, note, created_by)
+           SELECT id, %s, %s, %s, %s, 'web:demo' FROM vehicles WHERE registration_number = %s""",
+        [(field, amount, today - timedelta(days=ago), note, reg)
+         for reg, field, ago, amount, note in COSTS])
 
 
 def seed(conn, today: date) -> int:
@@ -90,6 +120,8 @@ def seed(conn, today: date) -> int:
                            (vehicle_id, expiry_field, expiry_date, trigger_offset, sent_at)
                        VALUES (%s, %s, %s, %s, %s)""",
                     (ids[reg], field, due, offset, due + timedelta(days=offset)))
+
+        seed_costs(cur, today)
 
         for subject, email, name, role, approved in ACCOUNTS:
             cur.execute(

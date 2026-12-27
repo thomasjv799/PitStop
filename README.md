@@ -69,7 +69,7 @@ between them.
 | `/vehicles/<reg>` | Every column, plus each document's nine-step reminder ladder |
 | `/vehicles/new`, `/<reg>/edit` | Add and edit vehicles |
 | `/admin/users` | Approve sign-ins, and manage who receives reminder emails |
-| `/costs` | Stub — premium and tax tracking, not built |
+| `/costs` | What renewals cost: a year at a time, by month, document and vehicle |
 
 **How urgency reads.** A document more than `WEB_SOON_DAYS` (default 30) away
 shows its date plainly; anything nearer or already past gets a day-count chip —
@@ -78,14 +78,14 @@ instead, so a deliberate dismissal never reads as an alarm, and it drops out of
 the overdue count.
 
 **Actions.** Clicking any document opens its dialog: **Renew** (write a new
-date — the escalation restarts at −7d by itself) or **Snooze** for 7, 14 or 30
+date, and optionally what it cost — the escalation restarts at −7d by itself) or **Snooze** for 7, 14 or 30
 days, or indefinitely, with a reason. Snoozes are recorded as `web:<user>`, the
 same `platform:id` shape the bots write, so the sweep skips them exactly as it
 does for a snooze set from Discord.
 
 **Archive vs delete.** Archive keeps the row and its full reminder history but
 drops the vehicle from the fleet, the sweep and the bot — reversible, and the
-one to reach for. Delete is permanent, cascades the reminder history, and asks
+one to reach for. Delete is permanent, takes the reminder history and costs with it, and asks
 for the registration typed back.
 
 **Themes.** Light and dark, with a three-way header control (system / light /
@@ -136,7 +136,7 @@ cron/
   reminder_sweep.py    Daily sweep — fires reminders, deduplicates via reminder_log
 db/
   client.py            psycopg2 helpers; connection pool; the only writer
-  migrations/          002-007, applied by hand
+  migrations/          001-010, applied by hand
 web/
   app.py               FastAPI routes — pages, actions, admin
   auth.py              Google sign-in and the approval gate

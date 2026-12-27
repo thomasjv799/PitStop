@@ -399,6 +399,30 @@
     });
   }
 
+  // ── costs ──────────────────────────────────────────────────────────────
+  // One confirmation for every row, and the add form reopened, at the mistake,
+  // when the server sent it back.
+
+  function initCosts() {
+    var remove = document.getElementById("cost-delete-dialog");
+    document.addEventListener("click", function (event) {
+      var trigger = event.target.closest('[data-action="open-cost-delete"]');
+      if (!trigger || !remove) return;
+      fill(remove, "cost-what", trigger.dataset.what);
+      remove.querySelector("form").action = "/costs/" + encodeURIComponent(trigger.dataset.costId) + "/delete";
+      PitStop.dialog.open(remove, {
+        trigger: trigger, instant: event.detail === 0,
+        focus: remove.querySelector('.dialog-actions [data-action="close"]')
+      });
+    });
+
+    var add = document.querySelector("#cost-dialog[data-has-errors]");
+    if (add) PitStop.dialog.open(add, {
+      instant: true, focus: add.querySelector('[aria-invalid="true"]'),
+      trigger: document.querySelector('[data-dialog-open="cost-dialog"]')
+    });
+  }
+
   // ── forms ──────────────────────────────────────────────────────────────
   // A submitted button shows it is working and cannot be pressed twice. A form
   // whose response is a download never leaves the page: give it data-no-busy.
@@ -503,6 +527,7 @@
   initDialogs();
   initDocDialog();
   initDeleteDialog();
+  initCosts();
   initForms();
   initFleetSearch();
 })();
