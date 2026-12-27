@@ -105,7 +105,11 @@ def test_every_bad_link_looks_like_a_page_that_does_not_exist(client, world, mon
     world["users"]["waiting"] = {**world["users"]["g-1"], "approved_at": None}
     removed = exports.feed_token({"sub": "gone", "approved_at": datetime.now()})
     never = client.get("/no-such-page")
-    for path in (good[:-5] + ("A" if good[-5] != "A" else "B") + ".ics",
+    # The first character of the signature: the last one has bits that are
+    # ignored, so changing it can leave the link valid.
+    signed = good.rindex(".", 0, -4) + 1
+    tampered = good[:signed] + ("A" if good[signed] != "A" else "B") + good[signed + 1:]
+    for path in (tampered,
                  "/calendar/nonsense.ics", "/calendar/a.b.c.ics",
                  person(world, "waiting"), f"/calendar/{removed}.ics"):
         response = client.get(path)
@@ -275,6 +279,7 @@ def test_csv_follows_the_fleet_page_scope(signed_in, world):
 
 @pytest.mark.parametrize("text", [
     "=1+1", "+1", "-1", "@SUM(A1)", "\tx", "\rx", "  =1+1", "\n=1", "\u00a0=1", "＝1+1",
+    "\u3000=1", "\u2003+1", "\u200e@A1",
 ])
 def test_csv_cells_cannot_become_formulas(signed_in, world, text):
     world["vehicles"][0]["nickname"] = text

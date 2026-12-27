@@ -378,13 +378,20 @@ td > .doc:focus-visible { outline-offset: -3px; }
   display: inline-block; min-width: 1.35rem; margin-right: .2rem; padding: 0 .3rem;
   border-radius: 4px; background: var(--surface-sunk); font-family: inherit; line-height: 1.35rem; text-align: center;
 }
-@media (pointer: coarse) { .palette-keys { display: none; } }
+@media (pointer: coarse) {
+  .palette-keys { display: none; }
+  /* A phone on its side, or a tablet: near the top, above the keyboard.
+     --room is what an on-screen keyboard leaves; palette.js measures it. */
+  .palette {
+    margin-top: calc(var(--sp-2) + env(safe-area-inset-top) + var(--shift, 0px));
+    max-height: min(31.5rem, calc(var(--room, 100dvh) - 1rem - env(safe-area-inset-top)));
+  }
+}
 
 @media (max-width: 640px) {
   .palette {
     margin: calc(var(--sp-2) + env(safe-area-inset-top) + var(--shift, 0px)) auto auto;
     width: calc(100vw - 1rem);
-    /* --room is what an on-screen keyboard leaves; palette.js measures it. */
     max-height: calc(var(--room, 100dvh) - 1rem - env(safe-area-inset-top));
   }
   .palette-head { padding-left: var(--sp-4); }

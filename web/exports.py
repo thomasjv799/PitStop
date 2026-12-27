@@ -9,7 +9,6 @@ import csv
 import io
 import logging
 import re
-import string
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 from urllib.parse import quote, urlsplit
@@ -236,17 +235,16 @@ _STATUS_WORDS = {"overdue": "Overdue", "soon": "Due soon", "ok": "Clear",
                  "snoozed": "Snoozed", "na": "Not recorded"}
 
 # The wide forms are what a Japanese or Chinese keyboard types, and Excel reads
-# them as the ordinary ones.
-_FORMULA_STARTS = tuple("=+-@＝＋－＠")
-_INVISIBLE = string.whitespace + "\u00a0\u200b\ufeff"
+# them as the ordinary ones. Spaces of any width, and marks that take up no
+# room, may come before.
+_FORMULA = re.compile(r"[\s\u200b-\u200f\u2060\ufeff]*[=+\-@＝＋－＠]")
 
 
 def _csv_cell(value: Any) -> str:
     """Text a spreadsheet will show and not run. A leading apostrophe is how a
     spreadsheet itself marks a cell as text."""
     text = value.isoformat() if isinstance(value, date) else str(value or "")
-    risky = text.startswith(("\t", "\r", "\n")) or text.lstrip(_INVISIBLE).startswith(
-        _FORMULA_STARTS)
+    risky = text.startswith(("\t", "\r", "\n")) or _FORMULA.match(text)
     return f"'{text}" if risky else text
 
 

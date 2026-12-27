@@ -205,7 +205,7 @@
       return e.item.status !== "archived" && e.item.reg !== regHere && !known.includes(e);
     }).slice(0, KEEP - known.length);
     var theme = document.documentElement.dataset.theme || "system";
-    return [["Recent", known], ["Nearest expiry", nearest], ["Pages", index.pages],
+    return [["Recent", known], ["Vehicles", nearest], ["Pages", index.pages],
             ["Actions", index.actions.filter(function (e) { return e.item.theme !== theme; })]]
       .map(function (g) { return [g[0], g[1].map(function (e) { return { entry: e }; })]; });
   }
@@ -336,7 +336,11 @@
     // By position when the layout has no Latin K.
     if (event.key.toLowerCase() !== "k" &&
         !(event.code === "KeyK" && !/^[a-z]$/i.test(event.key))) return;
-    if (dialog.open) { event.preventDefault(); close(); return; }
+    if (dialog.open) {
+      event.preventDefault();
+      if (!event.repeat) close();   // a key held a moment too long only opens it
+      return;
+    }
     // Another dialog is in the middle of something. The key stays the browser's.
     if (document.querySelector("dialog[open]")) return;
     event.preventDefault();
