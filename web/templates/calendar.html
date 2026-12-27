@@ -12,7 +12,7 @@
 </div>
 
 <div class="card form calendar">
-  <section class="formsection">
+  <section class="calendar-part">
     <h2 id="link-title">Your private link</h2>
     <p class="sub">Add it to any calendar app as a subscription, not as an import.</p>
     <div class="copyrow">
@@ -28,13 +28,13 @@
     {% endif %}
   </section>
 
-  <section class="formsection">
+  <section class="calendar-part">
     <h2>Apple Calendar</h2>
     <p class="sub">On an iPhone, iPad or Mac. Calendar asks before it subscribes.</p>
     <a class="btn" href="{{ webcal }}">{{ icon("calendar", 17) }}Open in Apple Calendar</a>
   </section>
 
-  <section class="formsection">
+  <section class="calendar-part">
     <h2>Google Calendar</h2>
     <p class="sub">Add it on a computer. It then shows in the phone app too.</p>
     <ol class="steps">
@@ -47,7 +47,7 @@
       PitStop is on the public internet.</p>
   </section>
 
-  <section class="formsection">
+  <section class="calendar-part">
     <h2>If the link gets out</h2>
     {% if user.mode == 'dev' %}
     <p class="sub">In dev mode every link ends when <code>SESSION_SECRET</code> changes.</p>

@@ -736,6 +736,9 @@ td > .doc:focus-visible { outline-offset: -3px; }
 
 /* ── calendar ─────────────────────────────────────────────────────────── */
 
+.calendar-part { padding: var(--sp-5); }
+.calendar-part + .calendar-part { border-top: 1px solid var(--line); }
+.calendar-part .sub { margin: .2rem 0 var(--sp-4); font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-muted); }
 .copyrow { display: flex; gap: var(--sp-2); }
 .copyrow .input { flex: 1; font-family: var(--font-mono); font-size: var(--fs-sm); text-overflow: ellipsis; }
 .linknote { display: flex; gap: .5rem; margin: var(--sp-3) 0 0; font-size: var(--fs-sm); line-height: var(--lh-sm); }
@@ -749,6 +752,7 @@ td > .doc:focus-visible { outline-offset: -3px; }
 /* iOS zooms in on a focused field under 16px, and Copy may focus this one. */
 @media (pointer: coarse) { .copyrow .input { font-size: 1rem; } }
 @media (max-width: 640px) {
+  .calendar-part { padding-inline: var(--sp-4); }
   .copyrow { flex-direction: column; }
   .copyrow .input { flex: none; }
   .calendar .btn { width: 100%; }

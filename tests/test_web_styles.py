@@ -57,3 +57,19 @@ def test_a_plate_keeps_the_mark_in_one_piece_and_escapes_it():
     plate = templates.env.get_template("_macros.html").module.plate
     assert ">XX00AB2002<" in str(plate("XX00AB2002"))
     assert "<b>" not in str(plate("<b>", href='/vehicles/"><b>'))
+
+
+def test_every_class_in_a_template_is_styled_or_scripted():
+    """Merging two branches once left a page using a class the other removed."""
+    root = Path(__file__).parent.parent / "web"
+    known = "".join(p.read_text(encoding="utf-8") for ext in ("css", "js")
+                    for p in (root / "static").glob(f"*.{ext}"))
+    hooks = {"hz-plot"}  # names a part for tests only
+    missing = {}
+    for template in (root / "templates").glob("*.html"):
+        for value in re.findall(r'class="([^"]*)"', template.read_text(encoding="utf-8")):
+            for name in re.sub(r"{[{%].*?[%}]}", " ", value).split():
+                if (re.fullmatch(r"[a-z][\w-]*\w", name) and name not in hooks
+                        and not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", known)):
+                    missing.setdefault(name, template.name)
+    assert not missing
