@@ -17,7 +17,7 @@ you type the target's name.
 
 | | [selfhosted](selfhosted/README.md) | [aws](aws/README.md) | [cloudflare](cloudflare/README.md) |
 | --- | --- | --- | --- |
-| What it is | Docker Compose on a machine you have | Managed containers | Containers behind Cloudflare's network |
+| What it is | Terraform and Docker on a machine you have | Managed containers | Containers behind Cloudflare's network |
 | You look after | The machine, its updates, backups | The AWS account | The Cloudflare account |
 | Database | Yours, or one it runs for you | Yours | Yours |
 | Password-free sign-in for a trial | On localhost only | Never | Never |
@@ -29,8 +29,9 @@ but it cannot run the bots.
 
 ## Settings
 
-Terraform targets take these as variables, the self-hosted one in upper case in
-its `.env`.
+Every target is Terraform and takes these as variables in its
+`settings.tfvars`. The same name in capitals in the environment wins over the
+file.
 
 | Setting | Default | |
 | --- | --- | --- |
@@ -47,6 +48,8 @@ its `.env`.
 Secrets have the same names everywhere, no defaults, and are never committed:
 `DATABASE_URI`, `SESSION_SECRET`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`,
 `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`, `GROQ_API_KEY`, `RESEND_API_KEY`.
+The self-hosted target keeps them in `settings.tfvars` and in its state file,
+both on the server and ignored by git.
 
 ## Moving from one target to another
 
@@ -79,7 +82,7 @@ tags named `v*`.
 | --- | --- | --- |
 | selfhosted | `SSH_HOST`, `SSH_USER`, `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS` | optional `SSH_PORT`, `DEPLOY_PATH` |
 | aws | `TF_BACKEND_HCL`, `ADMIN_EMAIL` | `AWS_ROLE_ARN`, `AWS_REGION`, any setting above in upper case |
-| cloudflare | `CLOUDFLARE_API_TOKEN`, `ADMIN_EMAIL` | `CLOUDFLARE_ACCOUNT_ID`, optional `WORKERS_SUBDOMAIN`, any setting above in upper case |
+| cloudflare | `CLOUDFLARE_API_TOKEN`, `TF_BACKEND_HCL`, `ADMIN_EMAIL` | `CLOUDFLARE_ACCOUNT_ID`, any setting above in upper case |
 
 The application secrets are not among them. Each target keeps its own copy, set
 once as its README describes, so a deploy never handles them.
@@ -94,7 +97,12 @@ used again, not rebuilt.
 
 `TF_BACKEND_HCL` is the text of a Terraform backend file, saying where the state
 is kept. The runner is deleted after each run and state left on it would go too,
-so aws refuses to run without it. Cloudflare keeps no state file.
+so aws and cloudflare refuse to deploy without it. For Cloudflare it can point
+at an R2 bucket; its README has an example. A self-hosted server keeps its own
+state and does not need this.
+
+The Cloudflare token needs Workers Scripts, Containers and Secrets Store, each
+at Edit.
 
 This repository is public and so are its job logs. Secrets are masked in them;
 addresses and domains are not.

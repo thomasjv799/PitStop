@@ -1,6 +1,12 @@
 node_modules/
 .wrangler/
-# Private to one deployment. No secret belongs in either, but be safe.
+dist/
+# Written by run.sh when a remote state file is configured.
+backend.tf
+backend.hcl
+tfplan
+# What settings were called before settings.tfvars.
 settings.env
+# No secret belongs in these, but be safe.
 .dev.vars*
 .env*

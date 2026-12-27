@@ -1,0 +1,14 @@
+# Copy to settings.tfvars, which git ignores. No secrets belong here.
+image                 = "" # any image this machine can pull, or one built here
+admin_email           = ""
+cloudflare_account_id = ""
+
+# app_name           = "pitstop"
+# environment        = "production"
+# domain             = ""
+# auth_mode          = "google" # or "oidc", with the two below
+# oidc_issuer        = ""
+# oidc_provider_name = ""
+# enable_web         = true
+# enable_bots        = false
+# enable_sweep       = false

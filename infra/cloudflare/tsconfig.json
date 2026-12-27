@@ -2,8 +2,9 @@
   "compilerOptions": {
     "target": "es2024",
     "lib": ["es2024"],
-    "module": "es2022",
+    "module": "esnext",
     "moduleResolution": "bundler",
+    "resolveJsonModule": true,
     "types": ["@cloudflare/workers-types"],
     "strict": true,
     "noUnusedLocals": true,

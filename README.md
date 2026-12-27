@@ -8,6 +8,10 @@ snoozed.
 Three ways in: a **web app**, a **chat bot** that answers questions in natural
 language, and a **daily sweep** that pushes reminders to Discord and email.
 
+[![A tour of PitStop: renewing an overdue document, the fleet, search, the timeline, costs, dark mode and the phone layout](docs/media/demo.gif)](docs/media/demo.mp4)
+
+*The tour uses demo data. Click it for the [full-quality video](docs/media/demo.mp4).*
+
 ---
 
 ## What it tracks
@@ -50,7 +54,7 @@ run.
 settings:
 
 ```bash
-make -C infra init TARGET=selfhosted     # then fill in infra/selfhosted/.env
+make -C infra init TARGET=selfhosted     # then fill in infra/selfhosted/settings.tfvars
 make -C infra deploy TARGET=selfhosted
 ```
 
