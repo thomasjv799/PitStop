@@ -1,7 +1,7 @@
 import argparse
 import logging
 import sys
-from datetime import date, timedelta
+from datetime import date
 from typing import Iterator, Sequence
 
 from dotenv import load_dotenv
@@ -62,8 +62,10 @@ def due_reminders(vehicles: list[dict], today: date) -> Iterator[dict]:
             if expiry is None:
                 continue
             for offset in ALL_OFFSETS:
-                trigger_date = expiry + timedelta(days=offset)
-                in_window = trigger_date <= today <= trigger_date + timedelta(days=CATCH_UP_DAYS)
+                # In days, not dates: a far-off expiry must not overflow and
+                # stop the sweep for every vehicle after it.
+                late = (today - expiry).days - offset
+                in_window = 0 <= late <= CATCH_UP_DAYS
                 if not in_window:
                     continue
                 if db.is_snoozed(v["id"], field):

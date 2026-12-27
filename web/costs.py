@@ -6,7 +6,7 @@ ones in web/service.py.
 
 import logging
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date
 from decimal import Decimal
 from typing import Any, Iterable, Optional
 
@@ -18,13 +18,9 @@ from db import client as db
 from web import auth, service
 from web.config import DOCUMENTS, LONG_LABELS
 from web.pages import back as go_back
-from web.pages import page
+from web.pages import page, today
 
 logger = logging.getLogger(__name__)
-
-# Rupees, so Indian time. The hosted app runs on UTC, which until 05:30 is
-# still yesterday here: a payment made this morning would count as the future.
-INDIA = timezone(timedelta(hours=5, minutes=30))
 
 # One crore. Far above any renewal, so more than this is a slipped finger.
 AMOUNT_MAX = Decimal("10000000")
@@ -36,10 +32,6 @@ _WHOLE = re.compile(r"[0-9]+|[0-9]{1,2}(,[0-9]{2})*,[0-9]{3}|[0-9]{1,3}(,[0-9]{3
 
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-
-
-def today() -> date:
-    return datetime.now(INDIA).date()
 
 
 # ── amounts ──────────────────────────────────────────────────────────────

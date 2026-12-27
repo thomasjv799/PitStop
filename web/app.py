@@ -6,13 +6,15 @@ call — so the web tier adds no second way to change a vehicle.
 
 import html
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 import psycopg2
@@ -51,8 +53,8 @@ app.include_router(exports.router)
 app.include_router(palette.router)
 
 
-def _plain_page(title: str, body: str) -> HTMLResponse:
-    """A 503 with its styles inline: when the app cannot serve, neither the
+def _plain_page(title: str, body: str, status_code: int = 503) -> HTMLResponse:
+    """A page with its styles inline: when the app cannot serve, neither the
     templates nor the stylesheet can be relied on. `body` must be escaped."""
     return HTMLResponse(
         "<!doctype html><html lang=en><meta charset=utf-8>"
@@ -72,7 +74,20 @@ def _plain_page(title: str, body: str) -> HTMLResponse:
         "pre{white-space:pre-wrap;padding:1rem;border:1px solid var(--line);"
         "border-radius:10px;background:var(--panel)}</style>"
         f"<h1>{html.escape(title)}</h1>{body}</html>",
-        status_code=503,
+        status_code=status_code,
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_error(request: Request, exc: StarletteHTTPException):
+    """A person who follows an old link gets a page; anything else gets JSON."""
+    if exc.status_code != 404 or "text/html" not in request.headers.get("accept", ""):
+        return await http_exception_handler(request, exc)
+    return _plain_page(
+        "Page not found",
+        "<p>The link may be old, or the vehicle may have been renamed or deleted.</p>"
+        "<p><a href='/fleet'>Go to the fleet</a></p>",
+        status_code=404,
     )
 
 
@@ -239,7 +254,8 @@ def fleet(
     scope = scope if scope in {"all", "attention", "archived"} else "all"
 
     if scope == "archived":
-        rows = service.build_fleet(db.get_archived_vehicles(), today, db.get_active_snoozes())
+        rows = service.build_fleet(db.get_archived_vehicles(), today,
+                                   db.get_active_snoozes(), db.get_reminder_counts())
         stats = service.summarise(load_fleet(today))
     else:
         live = load_fleet(today)
@@ -432,6 +448,14 @@ def admin_users(
     )
 
 
+def _other_admins(subject: str) -> int:
+    """Administrators left without this one, counting only those who can
+    sign in: the dummy provider's accounts cannot once a real one is in use."""
+    return db.count_web_admins(
+        exclude_subject=subject,
+        exclude_prefix=auth.MOCK_PREFIX if settings.is_oidc else None)
+
+
 @app.post("/admin/users/{subject}/approve")
 def approve_user(
     subject: str,
@@ -442,7 +466,7 @@ def approve_user(
     # Revoking your own approval would lock you out of the page that undoes it.
     if not want and subject == user["sub"]:
         return go_back("/admin/users", error="You cannot revoke your own access.")
-    if not want and db.count_web_admins(exclude_subject=subject) == 0:
+    if not want and _other_admins(subject) == 0:
         return go_back("/admin/users", error="That is the last admin — approve someone else first.")
     if not db.set_web_user_approved(subject, want, auth.actor(user)):
         return go_back("/admin/users", error="No such account.")
@@ -458,7 +482,7 @@ def set_role(
 ):
     if role not in ("admin", "member"):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown role {role!r}")
-    if role == "member" and db.count_web_admins(exclude_subject=subject) == 0:
+    if role == "member" and _other_admins(subject) == 0:
         return go_back("/admin/users", error="That is the last admin — promote someone else first.")
     if not db.set_web_user_role(subject, role):
         return go_back("/admin/users", error="No such account.")
@@ -471,7 +495,7 @@ def delete_user(subject: str, user: dict = Depends(auth.require_admin)):
     """Remove the account row. They can sign in again, but land unapproved."""
     if subject == user["sub"]:
         return go_back("/admin/users", error="You cannot remove your own account.")
-    if db.count_web_admins(exclude_subject=subject) == 0:
+    if _other_admins(subject) == 0:
         return go_back("/admin/users", error="That is the last admin.")
     if not db.delete_web_user(subject):
         return go_back("/admin/users", error="No such account.")
@@ -572,9 +596,8 @@ def renew(
     hides, a renewal that happened.
     """
     check_field(field)
-    try:
-        parsed = date.fromisoformat(new_date)
-    except ValueError:
+    parsed, _ = service.parse_optional_date(new_date)
+    if parsed is None:
         return go_back(back, error=f"{new_date!r} is not a valid date.")
     amount, problem = costs.parse_amount(cost)
     if problem:
@@ -615,10 +638,16 @@ def snooze(
             return go_back(back, error=f"{duration!r} is not a number of days.")
         if days < 1:
             return go_back(back, error="Snooze at least one day.")
-        until = date.today() + timedelta(days=days)
+        try:
+            until = _today() + timedelta(days=days)
+        except OverflowError:
+            return go_back(back, error="That is too many days. Pause it indefinitely instead.")
         window = f"until {service.format_long_date(until)}"
 
-    db.snooze_reminder(vehicle_id, field, until, reason.strip(), auth.actor(user))
+    try:
+        db.snooze_reminder(vehicle_id, field, until, reason.strip(), auth.actor(user))
+    except psycopg2.errors.ForeignKeyViolation:
+        return go_back(back, error="That vehicle is no longer there.")
     logger.info("%s snoozed %s.%s %s", auth.actor(user), vehicle_id, field, window)
     return go_back(back, notice=f"{LONG_LABELS[field]} snoozed {window}.")
 

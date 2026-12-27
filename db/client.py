@@ -153,6 +153,13 @@ def _conn():
     try:
         with conn:
             yield conn
+    except psycopg2.InterfaceError as exc:
+        # The server or a pooler hung up. Rolling back a closed connection
+        # raises this and hides the OperationalError that every caller
+        # already handles as "the database is unavailable".
+        if conn.closed:
+            raise psycopg2.OperationalError("the database connection was lost") from exc
+        raise
     finally:
         pool.putconn(conn)
 
@@ -172,17 +179,17 @@ def get_vehicles_filtered(
         sql = f"""
             SELECT {_VEHICLE_COLS} FROM vehicles
             WHERE {_NOT_ARCHIVED} AND (
-                insurance_valid_until BETWEEN CURRENT_DATE
-                    AND CURRENT_DATE + %(days)s * INTERVAL '1 day'
-                OR pucc_valid_until BETWEEN CURRENT_DATE
-                    AND CURRENT_DATE + %(days)s * INTERVAL '1 day'
-                OR fitness_valid_until BETWEEN CURRENT_DATE
-                    AND CURRENT_DATE + %(days)s * INTERVAL '1 day'
-                OR mv_tax_valid_until BETWEEN CURRENT_DATE
-                    AND CURRENT_DATE + %(days)s * INTERVAL '1 day'
+                insurance_valid_until BETWEEN (now() AT TIME ZONE 'Asia/Kolkata')::date
+                    AND (now() AT TIME ZONE 'Asia/Kolkata')::date + %(days)s * INTERVAL '1 day'
+                OR pucc_valid_until BETWEEN (now() AT TIME ZONE 'Asia/Kolkata')::date
+                    AND (now() AT TIME ZONE 'Asia/Kolkata')::date + %(days)s * INTERVAL '1 day'
+                OR fitness_valid_until BETWEEN (now() AT TIME ZONE 'Asia/Kolkata')::date
+                    AND (now() AT TIME ZONE 'Asia/Kolkata')::date + %(days)s * INTERVAL '1 day'
+                OR mv_tax_valid_until BETWEEN (now() AT TIME ZONE 'Asia/Kolkata')::date
+                    AND (now() AT TIME ZONE 'Asia/Kolkata')::date + %(days)s * INTERVAL '1 day'
                 OR (permit_valid_until IS NOT NULL
-                    AND permit_valid_until BETWEEN CURRENT_DATE
-                        AND CURRENT_DATE + %(days)s * INTERVAL '1 day'))
+                    AND permit_valid_until BETWEEN (now() AT TIME ZONE 'Asia/Kolkata')::date
+                        AND (now() AT TIME ZONE 'Asia/Kolkata')::date + %(days)s * INTERVAL '1 day'))
             {_ORDER_BY_NEAREST}
         """
         params = {"days": days}
@@ -190,11 +197,11 @@ def get_vehicles_filtered(
         sql = f"""
             SELECT {_VEHICLE_COLS} FROM vehicles
             WHERE {_NOT_ARCHIVED} AND (
-                insurance_valid_until < CURRENT_DATE
-                OR pucc_valid_until < CURRENT_DATE
-                OR fitness_valid_until < CURRENT_DATE
-                OR mv_tax_valid_until < CURRENT_DATE
-                OR (permit_valid_until IS NOT NULL AND permit_valid_until < CURRENT_DATE))
+                insurance_valid_until < (now() AT TIME ZONE 'Asia/Kolkata')::date
+                OR pucc_valid_until < (now() AT TIME ZONE 'Asia/Kolkata')::date
+                OR fitness_valid_until < (now() AT TIME ZONE 'Asia/Kolkata')::date
+                OR mv_tax_valid_until < (now() AT TIME ZONE 'Asia/Kolkata')::date
+                OR (permit_valid_until IS NOT NULL AND permit_valid_until < (now() AT TIME ZONE 'Asia/Kolkata')::date))
             {_ORDER_BY_NEAREST}
         """
         params = {}
@@ -296,7 +303,7 @@ def is_snoozed(vehicle_id: int, expiry_field: str) -> bool:
         SELECT 1 FROM reminder_snooze
         WHERE vehicle_id = %(vid)s
           AND expiry_field = %(field)s
-          AND (snoozed_until IS NULL OR snoozed_until >= CURRENT_DATE)
+          AND (snoozed_until IS NULL OR snoozed_until >= (now() AT TIME ZONE 'Asia/Kolkata')::date)
     """
     with _conn() as conn:
         with conn.cursor() as cur:
@@ -432,7 +439,7 @@ def get_active_snoozes() -> list[dict]:
     sql = """
         SELECT vehicle_id, expiry_field, snoozed_until, reason, created_by, created_at
         FROM reminder_snooze
-        WHERE snoozed_until IS NULL OR snoozed_until >= CURRENT_DATE
+        WHERE snoozed_until IS NULL OR snoozed_until >= (now() AT TIME ZONE 'Asia/Kolkata')::date
     """
     with _conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -449,7 +456,8 @@ def get_reminder_counts() -> list[dict]:
     """
     sql = """
         SELECT vehicle_id, expiry_field, expiry_date,
-               COUNT(*) AS sent, MAX(sent_at) AS last_sent
+               COUNT(*) AS sent, array_agg(trigger_offset) AS offsets,
+               MAX(sent_at) AS last_sent
         FROM reminder_log
         GROUP BY vehicle_id, expiry_field, expiry_date
     """
@@ -670,17 +678,22 @@ def set_web_user_role(subject: str, role: str) -> bool:
             return cur.rowcount > 0
 
 
-def count_web_admins(exclude_subject: Optional[str] = None) -> int:
+def count_web_admins(exclude_subject: Optional[str] = None,
+                     exclude_prefix: Optional[str] = None) -> int:
     """How many approved admins there are — used to refuse the change that
-    would leave the app with nobody able to approve anyone."""
+    would leave the app with nobody able to approve anyone.
+
+    `exclude_prefix` leaves out accounts that cannot sign in, such as the
+    dummy provider's when a real one is in use."""
     sql = """
         SELECT COUNT(*) FROM web_users
         WHERE role = 'admin' AND approved_at IS NOT NULL
           AND (%(skip)s IS NULL OR subject <> %(skip)s)
+          AND (%(prefix)s::text IS NULL OR NOT starts_with(subject, %(prefix)s))
     """
     with _conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, {"skip": exclude_subject})
+            cur.execute(sql, {"skip": exclude_subject, "prefix": exclude_prefix})
             return int(cur.fetchone()[0])
 
 

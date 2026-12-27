@@ -34,7 +34,7 @@
 .mainnav { display: grid; gap: 2px; }
 .mainnav a {
   display: flex; align-items: center; gap: .7rem;
-  min-height: 2.375rem; padding: 0 .65rem; border-radius: var(--r-md);
+  min-height: var(--control); padding: 0 .65rem; border-radius: var(--r-md);
   font-size: var(--fs-md); font-weight: 500; color: var(--text-muted); text-decoration: none;
 }
 .mainnav a:active { background: var(--surface-press); }
@@ -71,7 +71,10 @@
 
 .page { width: 100%; max-width: 74rem; margin: 0 auto; padding: var(--sp-8) max(var(--sp-8), env(safe-area-inset-right)) var(--sp-12) var(--sp-8); }
 
-@media (max-width: 900px) {
+/* In em, so larger text in the browser switches to the narrow layout too. */
+@media (max-width: 56.25em) {
+  /* Focus must not land behind the bars. */
+  html { scroll-padding: calc(4rem + env(safe-area-inset-top)) 0 calc(var(--tabbar) + .5rem + env(safe-area-inset-bottom)); }
   .shell { display: block; }
   .sidebar { display: none; }
 
@@ -98,7 +101,7 @@
   .tabbar a {
     flex: 1; min-width: 0; min-height: var(--tabbar);
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem;
-    font-size: var(--fs-xs); font-weight: 550; line-height: 1; letter-spacing: 0;
+    font-size: min(var(--fs-xs), 3.5vw); font-weight: 550; line-height: 1; letter-spacing: 0;
     color: var(--text-muted); text-decoration: none;
   }
   .tabbar a > .icon, .tabbar a > .tabicon { transition: transform var(--dur-fast) var(--ease-out); }
@@ -217,8 +220,8 @@
   .hz-mark.tone-mute span { line-height: 1.125rem; color: var(--text-muted); }
 }
 
-@media (max-width: 1100px) { .qmeta { display: none; } }
-@media (max-width: 640px) {
+@media (max-width: 68.75em) { .qmeta { display: none; } }
+@media (max-width: 40em) {
   .plainlist > li + li > .list-row::before { left: var(--sp-4); }
   /* The title and Add share a line, so the first thing due is on the first screen. */
   .dash-head, .fleet-head { align-items: flex-start; margin-bottom: var(--sp-4); }
@@ -263,7 +266,7 @@
 .matrix thead th:last-child { border-top-right-radius: var(--r-lg); }
 .matrix td { padding: 0; }
 .matrix .vcell {
-  padding: .7rem var(--sp-3) .7rem var(--sp-5); min-width: 13rem; white-space: normal; overflow-wrap: break-word;
+  padding: .7rem var(--sp-3) .7rem var(--sp-5); min-width: 13rem; white-space: normal; overflow-wrap: anywhere;
   border-top: 1px solid var(--line); border-bottom: 0;
   font-size: var(--fs-sm); font-weight: 400; letter-spacing: var(--tr-sm);
 }
@@ -298,18 +301,18 @@ td > .doc:focus-visible { outline-offset: -3px; }
 /* Too narrow for every column: the table scrolls and the vehicle stays put.
    Otherwise nothing may scroll but the page, or the header has nothing to
    stick to. */
-@media (max-width: 1120px) {
-  .matrix-wrap { overflow-x: auto; overscroll-behavior-x: contain; }
+@media (max-width: 70em) {
+  .matrix-wrap { overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-left: 14.5rem; }
   .matrix .vcell, .matrix thead th:first-child {
     position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: 1px 0 var(--line);
   }
   .matrix thead th:first-child { z-index: 3; }
 }
-@media (max-width: 900px) {
+@media (max-width: 56.25em) {
   .matrix-wrap { display: none; }
   .fleet-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: var(--sp-3); }
 }
-@media (max-width: 640px) {
+@media (max-width: 40em) {
   .fleet-toolbar { gap: var(--sp-3); }
   .fleet-toolbar .seg { display: flex; width: 100%; }
   .fleet-toolbar .seg-opt { flex: 1 1 auto; padding-inline: .5rem; }
@@ -325,6 +328,12 @@ td > .doc:focus-visible { outline-offset: -3px; }
   .fcard:hover { background: var(--surface-hover); }
 }
 @media (prefers-contrast: more) { .rowacts { opacity: 1; } }
+
+/* Text at twice the size on a phone: wrap rather than run off the side. */
+@media (max-width: 20em) {
+  .fleet-toolbar .seg { flex-wrap: wrap; height: auto; }
+  .fcard-head, .fcard-doc { flex-wrap: wrap; }
+}
 
 /* ── timeline ─────────────────────────────────────────────────────────── */
 
@@ -373,7 +382,7 @@ td > .doc:focus-visible { outline-offset: -3px; }
 }
 .tl-now::after { content: ""; flex: 1; height: 2px; border-radius: var(--r-pill); background: currentColor; }
 
-@media (max-width: 1100px) {
+@media (max-width: 68.75em) {
   .tl-wide { display: none; }
   .tl-list { display: block; }
 }
@@ -392,7 +401,7 @@ td > .doc:focus-visible { outline-offset: -3px; }
 /* The plate is the page's identity, so it is the largest thing on it. */
 .crumb + .vhead { margin-top: var(--sp-2); }
 .vhead { display: flex; align-items: center; gap: var(--sp-3) var(--sp-5); margin-bottom: var(--sp-6); }
-.vhead .plate { font-size: 2.125rem; border-width: 2px; }
+.vhead .plate { font-size: min(2.125rem, 10vw); border-width: 2px; }
 .vhead-name { flex: 1; min-width: 0; }
 .vhead .sub { margin: .15rem 0 0; color: var(--text-muted); overflow-wrap: anywhere; }
 .vhead.is-archived .plate { filter: grayscale(1); opacity: .6; }
@@ -499,13 +508,13 @@ td > .doc:focus-visible { outline-offset: -3px; }
 .missing dl > div + div::before { content: ", "; }
 .missing a { flex: none; }
 
-@media (max-width: 1100px) {
+@media (max-width: 68.75em) {
   .vlayout { grid-template: none / minmax(0, 1fr); }
   .vdetails { grid-column: auto; grid-row: auto; }
 }
-@media (max-width: 640px) {
+@media (max-width: 40em) {
   .vhead { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-  .vhead .plate { grid-column: 1 / -1; justify-self: start; font-size: 2rem; }
+  .vhead .plate { grid-column: 1 / -1; justify-self: start; font-size: min(2rem, 10vw); }
   .archived-note { flex-wrap: wrap; padding-inline: var(--sp-4); }
   .archived-note p { flex-basis: 70%; }
   .archived-note form, .archived-note .btn { width: 100%; }
@@ -553,7 +562,7 @@ td > .doc:focus-visible { outline-offset: -3px; }
   background: var(--surface); border-radius: 0 0 var(--r-lg) var(--r-lg);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 56.25em) {
   .savebar {
     position: sticky; z-index: 10; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom));
     padding-block: var(--sp-3);
@@ -562,7 +571,7 @@ td > .doc:focus-visible { outline-offset: -3px; }
   /* A focused field stops clear of the bars above and below it. */
   .vform .input { scroll-margin: 6rem 0 calc(var(--tabbar) + 7rem + env(safe-area-inset-bottom)); }
 }
-@media (max-width: 640px) {
+@media (max-width: 40em) {
   .vform-section { padding-inline: var(--sp-4); }
   .vgrid, .regrow { grid-template-columns: minmax(0, 1fr); }
   .vgrid.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -588,7 +597,7 @@ td > .doc:focus-visible { outline-offset: -3px; }
 .addperson .field { flex: 2 1 15rem; }
 .addperson .field + .field { flex: 1 1 10rem; }
 
-@media (max-width: 760px) {
+@media (max-width: 47.5em) {
   .list-row.person { flex-wrap: wrap; gap: var(--sp-3); }
   .person .list-main { flex-basis: 100%; }
   .person-acts { flex-wrap: wrap; width: 100%; justify-content: flex-end; }
@@ -642,7 +651,7 @@ td > .doc:focus-visible { outline-offset: -3px; }
 .simpeople .icon { color: var(--text-faint); }
 
 /* On a phone the page itself is the card. */
-@media (max-width: 480px) {
+@media (max-width: 30em) {
   .gatecard.card { padding: 0 var(--sp-1); border: 0; background: none; box-shadow: none; }
   .simcard { padding-inline: var(--sp-5); padding-bottom: var(--sp-5); }
   .simband { margin-inline: calc(-1 * var(--sp-5)); }
@@ -652,6 +661,11 @@ td > .doc:focus-visible { outline-offset: -3px; }
   .step:hover { z-index: 3; }
   .step:hover .step-tip { opacity: 1; transform: none; pointer-events: auto; }
   .step:hover .step-label { color: var(--text); }
+}
+/* Too narrow for nine labels. Each step still says its date. */
+@media (max-width: 22.5em) {
+  .ladder li:is(:nth-child(5), :nth-child(8)):not(.next) .step-label,
+  .ladder .next + li .step-label, .ladder li:has(+ .next) .step-label { visibility: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
   .step-tip { transform: none; }
@@ -717,10 +731,10 @@ td > .doc:focus-visible { outline-offset: -3px; }
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 56.25em) {
   .costs-split { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 640px) {
+@media (max-width: 40em) {
   .costs-total { padding: var(--sp-4) var(--sp-4) 0; }
   .costs-months, .costbars { padding: var(--sp-4); }
   .costrow { grid-template-columns: minmax(0, 1fr) auto auto; gap: .35rem var(--sp-2); padding-right: var(--sp-2); }
@@ -751,7 +765,7 @@ td > .doc:focus-visible { outline-offset: -3px; }
 .calendar .sub:has(+ .sub) { margin-bottom: 0; }
 /* iOS zooms in on a focused field under 16px, and Copy may focus this one. */
 @media (pointer: coarse) { .copyrow .input { font-size: 1rem; } }
-@media (max-width: 640px) {
+@media (max-width: 40em) {
   .calendar-part { padding-inline: var(--sp-4); }
   .copyrow { flex-direction: column; }
   .copyrow .input { flex: none; }
@@ -836,7 +850,7 @@ td > .doc:focus-visible { outline-offset: -3px; }
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 40em) {
   .palette {
     margin: calc(var(--sp-2) + env(safe-area-inset-top) + var(--shift, 0px)) auto auto;
     width: calc(100vw - 1rem);
@@ -862,7 +876,7 @@ td > .doc:focus-visible { outline-offset: -3px; }
 
 /* ── narrow ───────────────────────────────────────────────────────────── */
 
-@media (max-width: 640px) {
+@media (max-width: 40em) {
   .list-row, .card-head, .card-pad { padding-inline: var(--sp-4); }
   .list-row + .list-row::before { left: var(--sp-4); }
 }
@@ -871,6 +885,7 @@ td > .doc:focus-visible { outline-offset: -3px; }
 @media (pointer: coarse) {
   .crumb a, .vname, .list-title:any-link { display: inline-flex; align-items: center; min-width: 2.75rem; min-height: 2.75rem; }
   .crumb, .vname { margin-bottom: 0; }
+  .sidebar .brand { min-height: 2.75rem; }
 }
 
 @media (hover: hover) and (pointer: fine) {

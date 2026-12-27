@@ -1,16 +1,17 @@
 """What the command palette is given, and who may have it. How it behaves is
 checked in a browser."""
 
-from datetime import date, timedelta
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
 
+from web import pages
 from web.app import app
 
 JSON = {"Accept": "application/json"}
-TODAY = date.today()
+TODAY = pages.today()
 
 
 def vehicle(vid, nickname, reg, status="ACTIVE", pucc=None):

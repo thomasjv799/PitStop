@@ -47,6 +47,7 @@
   data-date-text="{{ cell.long_date_text }}"
   data-days-text="{{ cell.days_text }}"
   data-status="{{ cell.status }}"
+  data-archived="{{ '1' if cell.archived else '' }}"
   data-sent="{{ cell.reminders_sent }}"
   data-total="{{ cell.reminders_total }}"
   data-next-offset="{{ cell.next_offset if cell.next_offset is not none else '' }}"

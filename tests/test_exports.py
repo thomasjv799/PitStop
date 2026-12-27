@@ -12,11 +12,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from db import client as db
-from web import exports
+from web import exports, pages
 from web.app import app
 from web.config import settings
 
-TODAY = date.today()
+TODAY = pages.today()
 FIELDS = ("insurance_valid_until", "pucc_valid_until", "fitness_valid_until",
           "mv_tax_valid_until", "permit_valid_until")
 

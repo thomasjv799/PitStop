@@ -70,6 +70,8 @@ between them.
 | `/vehicles/new`, `/<reg>/edit` | Add and edit vehicles |
 | `/admin/users` | Approve sign-ins, and manage who receives reminder emails |
 | `/costs` | What renewals cost: a year at a time, by month, document and vehicle |
+| `/calendar` | A private link that puts every expiry in your own calendar app ([notes](docs/calendar.md)) |
+| `/fleet.csv` | The fleet as a spreadsheet, from **Download CSV** on the fleet page |
 
 **How urgency reads.** A document more than `WEB_SOON_DAYS` (default 30) away
 shows its date plainly; anything nearer or already past gets a day-count chip —

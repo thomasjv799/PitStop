@@ -66,23 +66,57 @@ def test_classify_still_reports_na_for_a_snoozed_field_with_no_date():
 # ── the reminder ladder ──────────────────────────────────────────────────
 
 
-def test_next_offset_matches_the_cron_schedule():
-    # 5 days out: −7 has fired, −3 is next.
-    assert service.next_offset(5) == -3
-    # 136 days out: nothing has fired, −7 is first.
+def test_next_offset_skips_what_was_sent():
+    assert service.next_offset(5, {-7}) == -3
     assert service.next_offset(136) == -7
-    # 11 days overdue: −7…+7 have fired, +15 is next.
-    assert service.next_offset(-11) == 15
+    assert service.next_offset(-11, {-7, -3, -1, 0, 1, 3, 7}) == 15
+
+
+def test_next_offset_includes_one_the_sweep_can_still_catch_up():
+    # The sweep looks back two days, so a missed offset is next until then.
+    assert service.next_offset(5) == -7
+    assert service.next_offset(4) == -3
+    assert service.next_offset(0) == -1
+    assert service.next_offset(-32) == 30
 
 
 def test_next_offset_is_exhausted_past_the_last_step():
-    assert service.next_offset(-31) is None
+    assert service.next_offset(-31, {30}) is None
+    assert service.next_offset(-33) is None
     assert service.next_offset(None) is None
 
 
-def test_next_offset_on_the_expiry_day_itself():
-    # today == expiry: offset 0 fires today, so +1 is what is still ahead.
-    assert service.next_offset(0) == 1
+def test_dashboard_and_vehicle_page_name_the_same_next_reminder():
+    v = veh(1, "Ace", "KL08BR1104", pucc_valid_until=TODAY)
+    log = [{"expiry_field": "pucc_valid_until", "expiry_date": TODAY,
+            "trigger_offset": -1, "sent_at": None}]
+    counts = service.index_reminders([{
+        "vehicle_id": 1, "expiry_field": "pucc_valid_until", "expiry_date": TODAY,
+        "sent": 1, "offsets": [-1]}])
+    cell = _cell(v, "pucc_valid_until", reminders=counts)
+    doc = next(d for d in service.build_detail(v, TODAY, [], log)["documents"]
+               if d["field"] == "pucc_valid_until")
+    assert cell["next_offset_date"] == doc["next_offset_date"] == "today"
+    assert cell["next_offset"] == doc["next_offset"] == 0
+    assert "due today" in doc["reminder_text"]
+
+
+def test_a_date_at_the_end_of_the_calendar_is_shown_and_refused():
+    v = veh(1, "Ace", "KL08BR1104", mv_tax_valid_until=date.max)
+    assert service.build_detail(v, TODAY)["documents"]
+    assert service.parse_optional_date("9999-12-31") == (None, False)
+    assert service.parse_optional_date("2040-01-01") == (date(2040, 1, 1), True)
+
+
+def test_the_list_does_not_count_a_paused_document_as_overdue():
+    late = TODAY - timedelta(days=5)
+    vehicles = [veh(1, "Paused", "KL08BR1104", pucc_valid_until=late),
+                veh(2, "Late", "KL08BR1105", pucc_valid_until=TODAY - timedelta(days=2))]
+    snoozes = [{"vehicle_id": 1, "expiry_field": "pucc_valid_until",
+                "snoozed_until": None, "reason": "", "created_by": ""}]
+    groups = service.timeline_groups(service.build_fleet(vehicles, TODAY, snoozes))
+    assert [(g["title"], len(g["entries"])) for g in groups] == [
+        ("Overdue", 1), ("Expired, reminders paused", 1)]
 
 
 # ── cells ────────────────────────────────────────────────────────────────
@@ -108,9 +142,9 @@ def test_cell_counts_only_reminders_against_the_current_expiry_date():
     expiry = date(2026, 9, 4)
     v = veh(1, "Swift", "KL04AS1371", pucc_valid_until=expiry)
     reminders = {
-        (1, "pucc_valid_until", expiry): {"sent": 1},
+        (1, "pucc_valid_until", expiry): {"sent": 1, "offsets": [-7]},
         # A previous cycle, against the date this document used to carry.
-        (1, "pucc_valid_until", date(2025, 9, 4)): {"sent": 9},
+        (1, "pucc_valid_until", date(2025, 9, 4)): {"sent": 9, "offsets": [-3]},
     }
     cell = _cell(v, "pucc_valid_until", reminders=reminders)
     assert cell["reminders_sent"] == 1

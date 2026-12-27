@@ -3,7 +3,9 @@
 import re
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch
+from urllib.parse import unquote_plus
 
+import psycopg2
 import pytest
 
 # The environment these need is set in tests/conftest.py, which pytest
@@ -11,9 +13,10 @@ import pytest
 from fastapi.responses import RedirectResponse  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+from web import pages  # noqa: E402
 from web.app import app  # noqa: E402
 
-TODAY = date.today()
+TODAY = pages.today()
 
 
 def _v(vid, nick, reg, owner, **dates):
@@ -56,7 +59,7 @@ SNOOZES = [{
 
 REMINDERS = [{
     "vehicle_id": 1, "expiry_field": "pucc_valid_until",
-    "expiry_date": TODAY + timedelta(days=5), "sent": 1,
+    "expiry_date": TODAY + timedelta(days=5), "sent": 1, "offsets": [-7],
     "last_sent": datetime.now(),
 }]
 
@@ -429,7 +432,7 @@ def test_snooze_windows(signed_in, duration, expected_days):
                        follow_redirects=False)
     vehicle_id, field, until, reason, actor = snooze.call_args.args
     assert (vehicle_id, field, reason) == (5, "mv_tax_valid_until", "being sold")
-    assert until == date.today() + timedelta(days=expected_days)
+    assert until == TODAY + timedelta(days=expected_days)
     assert actor == "web:thomas"   # same platform:id shape the bots write
 
 
@@ -1053,3 +1056,42 @@ def test_the_dashboard_says_when_the_last_sweep_failed(signed_in):
 def test_the_dashboard_stays_quiet_otherwise(signed_in, run):
     body = _dashboard_with_run(signed_in, run)
     assert "Reminders have stopped" not in body and "sweep failed" not in body
+
+
+# ── things that are no longer there ──────────────────────────────────────
+
+
+@pytest.mark.parametrize("path", ["/nope", "/vehicles/XX00ZZ0000"])
+def test_a_person_gets_a_page_for_a_missing_address(signed_in, path):
+    with patch("web.app.db.get_vehicle", return_value=None):
+        html = signed_in.get(path, headers={"accept": "text/html"})
+        other = signed_in.get(path)
+    assert html.status_code == other.status_code == 404
+    assert "<h1>Page not found</h1>" in html.text and "/fleet" in html.text
+    assert "detail" in other.json()
+
+
+def _refused(answer, words):
+    assert answer.status_code == 303
+    assert words in unquote_plus(answer.headers["location"])
+
+
+def test_snoozing_a_deleted_vehicle_says_so(signed_in):
+    gone = psycopg2.errors.ForeignKeyViolation("no such vehicle")
+    with patch("web.app.db.snooze_reminder", side_effect=gone):
+        _refused(signed_in.post("/vehicles/999/snooze", data={"field": "pucc_valid_until"},
+                                follow_redirects=False), "no longer there")
+
+
+def test_an_absurd_snooze_is_refused(signed_in):
+    with patch("web.app.db.snooze_reminder") as write:
+        _refused(signed_in.post("/vehicles/1/snooze", follow_redirects=False, data={
+            "field": "pucc_valid_until", "duration": "99999999999"}), "too many days")
+    assert not write.called
+
+
+def test_renewing_to_the_end_of_the_calendar_is_refused(signed_in):
+    with patch("web.app.db.update_vehicle_field") as write:
+        _refused(signed_in.post("/vehicles/XX00AA1001/renew", follow_redirects=False, data={
+            "field": "mv_tax_valid_until", "new_date": "9999-12-31"}), "not a valid date")
+    assert not write.called

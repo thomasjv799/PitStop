@@ -73,20 +73,41 @@ def state_text(days: Optional[int], snoozed: bool) -> str:
     return f"{text}, reminders paused" if snoozed else text
 
 
-def next_offset(days: Optional[int]) -> Optional[int]:
-    """The next cron offset that will fire for a document `days` out.
+def next_offset(days: Optional[int], fired: Iterable[int] = ()) -> Optional[int]:
+    """The next reminder for a document `days` out: unsent, and still sendable.
 
-    The sweep fires at `expiry_date + offset`, so an offset is still ahead
-    of today exactly when `offset > -days`.
+    The sweep fires at `expiry_date + offset` and looks back
+    REMINDER_CATCH_UP_DAYS, so a missed offset inside that window is what goes
+    out next, not the one after it.
     """
     if days is None:
         return None
-    ahead = [o for o in REMINDER_OFFSETS if o > -days]
+    sent = set(fired)
+    ahead = [o for o in REMINDER_OFFSETS
+             if o not in sent and o + days >= -REMINDER_CATCH_UP_DAYS]
     return min(ahead) if ahead else None
 
 
+def next_reminder(expiry: Optional[date], days: Optional[int],
+                  fired: Iterable[int]) -> dict[str, Any]:
+    """The same, as the fields a page shows. Due now reads as `today`."""
+    offset = next_offset(days, fired)
+    if expiry is None or days is None or offset is None:
+        return {"next_offset": None, "next_offset_date": ""}
+    due = offset + days <= 0
+    return {"next_offset": offset,
+            "next_offset_date": "today" if due else format_date(offset_date(expiry, offset))}
+
+
 def offset_date(expiry: date, offset: int) -> date:
-    return expiry + timedelta(days=offset)
+    try:
+        return expiry + timedelta(days=offset)
+    except OverflowError:       # 31 Dec 9999, typed to mean "never"
+        return date.max
+
+
+def is_archived(vehicle: dict) -> bool:
+    return (vehicle.get("status") or "").lower() == "archived"
 
 
 def build_cell(
@@ -105,12 +126,12 @@ def build_cell(
     days = (expiry - today).days if expiry else None
     status = classify(days, snooze is not None, soon_days)
 
-    sent = 0
+    sent, fired = 0, ()
     if expiry:
         log = reminders.get((vehicle["id"], field, expiry))
-        sent = int(log["sent"]) if log else 0
+        if log:
+            sent, fired = int(log["sent"]), log.get("offsets") or ()
 
-    upcoming = next_offset(days)
     return {
         "field": field,
         "label": short_label,
@@ -128,12 +149,8 @@ def build_cell(
         "snooze_by": (snooze.get("created_by") if snooze else None) or "",
         "reminders_sent": sent,
         "reminders_total": len(REMINDER_OFFSETS),
-        "next_offset": upcoming,
-        "next_offset_date": (
-            format_date(offset_date(expiry, upcoming))
-            if expiry is not None and upcoming is not None
-            else ""
-        ),
+        "archived": is_archived(vehicle),
+        **next_reminder(expiry, days, fired),
     }
 
 
@@ -154,7 +171,7 @@ def build_row(
         "nickname": vehicle.get("nickname") or vehicle["registration_number"],
         "registration_number": vehicle["registration_number"],
         "owner_name": vehicle.get("owner_name") or "",
-        "archived": (vehicle.get("status") or "").lower() == "archived",
+        "archived": is_archived(vehicle),
         "cells": cells,
         # A row's own worst status, used for sorting and for the filter.
         "worst": (
@@ -503,12 +520,22 @@ def timeline_months(today: date) -> list[dict[str, Any]]:
 
 
 def timeline_groups(rows: Iterable[dict]) -> list[dict[str, Any]]:
-    """The same documents as a list: what has lapsed, then month by month."""
+    """The same documents as a list: what has lapsed, then month by month.
+
+    A paused document past its date is not counted as overdue, here or on the
+    dashboard."""
+    def paused(item: dict) -> bool:
+        return item["days"] < 0 and item["status"] == "snoozed"
+
     groups: list[dict[str, Any]] = []
-    for item in _documents(rows):
+    items = sorted(_documents(rows), key=lambda i: (i["days"] >= 0, paused(i)))
+    for item in items:
         if item["days"] > TIMELINE_FUTURE:
             continue
-        title = "Overdue" if item["days"] < 0 else item["date"].strftime("%B %Y")
+        if item["days"] < 0:
+            title = "Expired, reminders paused" if paused(item) else "Overdue"
+        else:
+            title = item["date"].strftime("%B %Y")
         if not groups or groups[-1]["title"] != title:
             groups.append({"title": title, "entries": []})
         groups[-1]["entries"].append(item)
@@ -696,6 +723,7 @@ def build_detail(
         documents.append({
             **cell,
             "reminders_sent": len(already),
+            **next_reminder(cell["date"], cell["days"], already),
             "ladder": steps,
             "status_text": _status_text(cell),
             "reminder_text": _reminder_text(cell, steps, row["archived"]),
@@ -772,14 +800,18 @@ def normalise_registration(raw: str) -> str:
 
 
 def parse_optional_date(raw: str) -> tuple[Optional[date], bool]:
-    """`(value, ok)`. An empty string is a legitimate 'no date'."""
+    """`(value, ok)`. An empty string is a legitimate 'no date'.
+
+    Years far out are refused: they are typos, and at the end of the calendar
+    the reminder dates cannot be worked out."""
     raw = (raw or "").strip()
     if not raw:
         return None, True
     try:
-        return date.fromisoformat(raw), True
+        value = date.fromisoformat(raw)
     except ValueError:
         return None, False
+    return (value, True) if 1900 <= value.year <= 2100 else (None, False)
 
 
 def validate_vehicle(form: dict, existing_registration: Optional[str] = None) -> dict:

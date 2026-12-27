@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from web import service
+from web import pages, service
 from web.app import app
 from web.config import TIMELINE_FUTURE
 
@@ -221,7 +221,7 @@ def visit():
 
 
 def now_veh(vid, *days, **extra):
-    return veh(vid, *days, today=date.today(), **extra)
+    return veh(vid, *days, today=pages.today(), **extra)
 
 
 def test_an_empty_fleet_and_a_clear_one_are_different_pages(visit):

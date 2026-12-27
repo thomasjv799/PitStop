@@ -56,7 +56,7 @@
   // opening, dragging, letting go and closing. A CSS transition cannot be
   // caught mid-flight or take over the finger's speed; this can.
 
-  var narrow = window.matchMedia("(max-width: 640px)");
+  var narrow = window.matchMedia("(max-width: 40em)");
   var coarse = window.matchMedia("(pointer: coarse)");
   var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -341,8 +341,10 @@
     function ladderText(d) {
       if (d.status === "na") return "";
       var line = d.sent + " of " + d.total + " reminders sent";
+      if (d.archived) return line + ". Off while the vehicle is archived.";
       if (d.status === "snoozed") return line + ". The sweep skips this document while it is paused.";
       if (d.nextOffset === "") return line + ". There are no more to send.";
+      if (d.nextDate === "today") return line + ". The next is due today.";
       return line + ". Next on " + d.nextDate + ".";
     }
 
@@ -372,7 +374,7 @@
 
       // A paused document offers Resume instead of another Snooze; renewing
       // stays available either way.
-      forms.snooze.hidden = d.status === "snoozed";
+      forms.snooze.hidden = d.status === "snoozed" || Boolean(d.archived);
       forms.unsnooze.hidden = d.status !== "snoozed";
 
       PitStop.dialog.open(dialog, { trigger: cell, instant: event.detail === 0 });
