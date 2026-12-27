@@ -49,8 +49,9 @@ start_postgres() {
 }
 
 # in_box URI TOOL [ARGS]: a Postgres client against URI. "postgres" is the
-# throwaway database itself. The address travels in the environment, so it
-# never shows in this computer's process list.
+# throwaway database itself. The address goes in through the environment,
+# but the client gets it as an argument: on a shared Linux computer, other users
+# could see it with ps while this runs.
 in_box() {
   local uri=$1; shift
   URI=$uri docker exec -i -e URI -e PGUSER=postgres "$BOX" \

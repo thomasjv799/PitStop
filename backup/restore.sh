@@ -32,6 +32,8 @@ quietly "Restoring" in_box "$TARGET" pg_restore --exit-on-error --single-transac
   --no-owner --no-acl <"$WORK/dump"
 
 for t in $TABLES; do
-  echo "$t: $(in_box "$TARGET" psql -XAtc "SELECT count(*) FROM $t") rows"
+  quietly "The data was restored, but counting $t" \
+    in_box "$TARGET" psql -XAtc "SELECT count(*) FROM public.$t" >"$WORK/count"
+  echo "$t: $(cat "$WORK/count") rows"
 done
 echo "Restored. Now run python -m scripts.migrate against it for the tables that are not backed up."

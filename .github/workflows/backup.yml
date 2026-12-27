@@ -23,6 +23,9 @@ jobs:
       # DATABASE_URI is the session pooler (port 5432). pg_dump cannot use the
       # transaction pooler, and the direct host is IPv6-only.
       - name: Save, test and encrypt
+        # Shorter than the job's: a step that times out has failed, but a job
+        # that does is cancelled, which would skip the alert below.
+        timeout-minutes: 10
         env:
           DATABASE_URI: ${{ secrets.DATABASE_URI }}
         run: backup/backup.sh pitstop.dump.cms
@@ -38,7 +41,7 @@ jobs:
           compression-level: 0
 
       - name: Report failure to Discord
-        if: failure()
+        if: failure() || cancelled()
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}

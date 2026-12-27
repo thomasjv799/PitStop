@@ -36,6 +36,7 @@ def test_the_workflow_cannot_publish_anything_unencrypted():
     text = (ROOT / ".github/workflows/backup.yml").read_text(encoding="utf-8")
     assert re.findall(r"^\s+path: (.*)$", text, re.M) == ["pitstop.dump.cms"]
     assert "retention-days: 90" in text
+    assert "if: failure() || cancelled()" in text
     assert "PRIVATE KEY" not in (ROOT / "backup/public-cert.pem").read_text(encoding="utf-8")
 
 

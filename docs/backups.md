@@ -21,12 +21,25 @@ them. Opening one needs the private key, which is not on GitHub.
 **Without the private key every backup is useless.** Keep a copy somewhere
 other than the computer it was made on, such as a password manager.
 
-To replace a lost or exposed key, make a new pair and commit only the
-certificate. Older backups still need the older key.
+### Replacing the key
 
-```bash
-openssl req -x509 -newkey rsa:4096 -sha256 -nodes -days 36500 -subj "/CN=PitStop backup" -keyout ~/.config/pitstop/backup-private-key-new.pem -out backup/public-cert.pem
-```
+1. Make a new pair. This stops if today's file already exists, because
+   overwriting a private key loses every backup made with it.
+
+   ```bash
+   K=~/.config/pitstop/backup-private-key-$(date +%F).pem; test ! -e "$K" && openssl req -x509 -newkey rsa:4096 -sha256 -nodes -days 36500 -subj "/CN=PitStop backup" -keyout "$K" -out backup/public-cert.pem && chmod 600 "$K"
+   ```
+
+2. Copy the new private key to your password manager.
+3. Commit `backup/public-cert.pem`, run the Backup workflow, and restore that
+   backup with the new key.
+
+**If the old key was lost,** the older backups cannot be opened by anyone.
+
+**If the old key was exposed,** whoever has it can open every older backup
+still on GitHub. They hold names, registrations and email addresses. After
+step 3, delete each older run of the Backup workflow. Copies already
+downloaded cannot be recalled.
 
 ## Restoring
 
