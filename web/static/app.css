@@ -388,65 +388,277 @@ td > .doc:focus-visible { outline-offset: -3px; }
 
 /* ── vehicle detail ───────────────────────────────────────────────────── */
 
-.detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(17rem, 21rem); gap: var(--sp-5); align-items: start; }
+/* The plate is the page's identity, so it is the largest thing on it. */
+.crumb + .vhead { margin-top: var(--sp-2); }
+.vhead { display: flex; align-items: center; gap: var(--sp-3) var(--sp-5); margin-bottom: var(--sp-6); }
+.vhead .plate { font-size: 2.125rem; border-width: 2px; }
+.vhead-name { flex: 1; min-width: 0; }
+.vhead .sub { margin: .15rem 0 0; color: var(--text-muted); overflow-wrap: anywhere; }
+.vhead.is-archived .plate { filter: grayscale(1); opacity: .6; }
+
+.archived-note {
+  display: flex; align-items: center; gap: var(--sp-3) var(--sp-4);
+  margin-bottom: var(--sp-5); padding: var(--sp-4) var(--sp-5);
+}
+.archived-note > .icon { color: var(--text-muted); }
+.archived-note p { flex: 1; margin: 0; color: var(--text-muted); }
+.archived-note b { color: var(--text); }
+.archived-note form { margin: 0; }
+
+.vlayout {
+  display: grid; grid-template: auto 1fr / minmax(0, 1fr) minmax(17rem, 21rem);
+  gap: var(--sp-5); align-items: start;
+}
+.vlayout-main { display: grid; gap: var(--sp-5); min-width: 0; }
+.vdetails { grid-column: 2; grid-row: 1 / span 2; }
+.vmanage form { margin: 0; }
+.vmanage .list-row p { margin: 0; max-width: 34rem; }
+
 .docrow { display: block; padding-block: var(--sp-4); }
-.docrow-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+.docrow-head { display: flex; align-items: flex-start; gap: var(--sp-4); }
+.docrow h3 { display: flex; align-items: center; flex-wrap: wrap; gap: .2rem .55rem; }
+.docrow p { margin: 0; }
+.docrow-acts { display: flex; gap: var(--sp-2); flex: none; }
+.docrow-acts form { margin: 0; }
+.is-archived .docrow h3 { color: var(--text-muted); }
 
-/* The nine cron offsets, lit as they fire, with today's divider after the
-   fourth step (−7, −3, −1, 0 | +1, +3, +7, +15, +30). */
-.ladder { display: flex; align-items: center; gap: 3px; margin-top: var(--sp-3); }
-.step { flex: 1; height: 4px; border-radius: var(--r-pill); background: var(--line-strong); }
-.step.fired.over    { background: var(--over); }
-.step.fired.soon    { background: var(--soon); }
-.step.fired.ok      { background: var(--ok); }
-.step.fired.snoozed { background: var(--text-faint); }
-/* Hollow, because filled means sent. */
-.step.next { height: 6px; border: 1.5px solid var(--accent); background: none; }
-.nowtick { flex: none; width: 1px; height: 12px; margin: 0 4px; background: var(--text-faint); }
+/* The nine reminders. Each state has its own shape: a tick was sent, a cross
+   was not, the ring is next, a small dot is still to come and a broken one is
+   switched off. The line is solid as far as today. */
+.ladder {
+  display: grid; grid-template-columns: repeat(9, minmax(0, 1fr));
+  margin: var(--sp-2) 0 0; padding: 0; list-style: none;
+}
+.ladder li { position: relative; }
+.ladder li + li::before {
+  content: ""; position: absolute; top: 1.0625rem; right: calc(100% - .625rem); width: 100%; height: 2px;
+  background: var(--line-strong);
+}
+.ladder li.due::before { background: var(--text-faint); }
+.step {
+  position: relative; z-index: 1; display: grid; justify-items: start; gap: .2rem;
+  width: 100%; min-height: 2.75rem; padding: .5rem 0 .25rem;
+  border: 0; background: none; color: var(--text-muted); cursor: default;
+}
+.step-mark {
+  display: grid; place-items: center; width: 1.25rem; height: 1.25rem;
+  border-radius: 50%; background: var(--surface); color: var(--text-muted);
+}
+.sent .step-mark, .done .step-mark { background: var(--text-muted); color: var(--surface); }
+.sent .icon, .done .step-mark .icon { stroke-width: 3; }
+.step:focus { z-index: 2; }
+.upcoming .step-mark::after, .off .step-mark::after {
+  content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--line-control);
+}
+.upcoming .step-mark { background: none; }
+.off .step-mark::after { width: .7rem; height: .7rem; background: none; border: 1.5px dashed var(--line-control); }
+.next .step-mark, .gatesteps li:not(.done) .step-mark { border: 2px solid var(--accent); }
+.next .step-mark::after, .gatesteps li:not(.done) .step-mark::after {
+  content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--accent);
+}
+.step-label {
+  font-size: var(--fs-xs); line-height: var(--lh-xs); letter-spacing: 0;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.next .step-label { color: var(--accent); font-weight: 650; }
+/* Months away: still a ring, but nothing to look at yet. */
+.is-ok .next .step-mark { border-color: var(--text-muted); }
+.is-ok .next .step-mark::after { background: var(--text-muted); }
+.is-ok .next .step-label { color: var(--text); }
+.ladder-text { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-muted); overflow-wrap: anywhere; }
+.docrow .ladder-text { margin-top: .35rem; }
 
-.fieldlist { padding: var(--sp-2) var(--sp-5) var(--sp-3); font-size: var(--fs-sm); }
-.fieldlist > div { display: flex; justify-content: space-between; gap: var(--sp-4); padding: .55rem 0; }
-.fieldlist > div + div { border-top: 1px solid var(--line); }
+.step-tip {
+  position: absolute; z-index: 5; bottom: calc(100% - .25rem); left: -.65rem;
+  display: grid; padding: .45rem .65rem; border-radius: var(--r-md);
+  background: var(--inverse); color: var(--inverse-text); box-shadow: var(--elev-2);
+  font-size: var(--fs-xs); line-height: var(--lh-xs); letter-spacing: var(--tr-xs);
+  font-variant-numeric: tabular-nums; text-align: left; white-space: nowrap; pointer-events: none;
+  opacity: 0; transform: translateY(.25rem);
+  transition: opacity 125ms var(--ease-out), transform 125ms var(--ease-out);
+}
+.step:focus .step-tip { opacity: 1; transform: none; }
+.step:focus-visible .step-tip { transition: none; }
+.ladder[data-quiet] .step .step-tip { opacity: 0; pointer-events: none; }
+/* Kept inside the card. */
+.ladder li:nth-child(n+6) .step-tip { left: auto; right: 0; }
+
+.fieldgroup { padding: var(--sp-4) var(--sp-5); }
+.fieldgroup + .fieldgroup { border-top: 1px solid var(--line); }
+.fieldgroup h3 { margin-bottom: var(--sp-1); }
+.fieldlist, .missing { font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.fieldlist > div { display: flex; justify-content: space-between; gap: var(--sp-4); padding: .3rem 0; }
 .fieldlist dt { flex: none; color: var(--text-muted); }
-.fieldlist dd { min-width: 0; text-align: right; overflow-wrap: anywhere; font-weight: 550; font-variant-numeric: tabular-nums; }
-.fieldlist dd.muted { font-weight: 400; }
+.fieldlist dd { min-width: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.missing {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4);
+  padding-top: .3rem; color: var(--text-faint);
+}
+.missing dl, .missing dl > div, .missing dt { display: inline; }
+.missing dl > div + div::before { content: ", "; }
+.missing a { flex: none; }
+
+@media (max-width: 1100px) {
+  .vlayout { grid-template: none / minmax(0, 1fr); }
+  .vdetails { grid-column: auto; grid-row: auto; }
+}
+@media (max-width: 640px) {
+  .vhead { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .vhead .plate { grid-column: 1 / -1; justify-self: start; font-size: 2rem; }
+  .archived-note { flex-wrap: wrap; padding-inline: var(--sp-4); }
+  .archived-note p { flex-basis: 70%; }
+  .archived-note form, .archived-note .btn { width: 100%; }
+  .fieldgroup { padding-inline: var(--sp-4); }
+  .vmanage .list-row { align-items: flex-start; }
+  .docrow .wide-only { display: none; }
+  /* The fourth label is a word, and needs the room. */
+  .ladder { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.3fr) repeat(5, minmax(0, 1fr)); }
+}
+@media (pointer: coarse) {
+  .missing { align-items: center; margin-block: -.4rem; }
+  .missing a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+}
 
 /* ── add / edit vehicle ───────────────────────────────────────────────── */
 
-.form { max-width: 48rem; }
-.formsection { padding: var(--sp-5); }
-.formsection + .formsection { border-top: 1px solid var(--line); }
-.formsection .sub { margin: .2rem 0 var(--sp-4); font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-muted); }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--sp-4); }
-.formactions {
-  display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-2);
-  padding: var(--sp-4) var(--sp-5); border-top: 1px solid var(--line);
+.vform { max-width: 48rem; }
+.vform-section { min-width: 0; margin: 0; padding: var(--sp-5); border: 0; }
+.vform-section + .vform-section { border-top: 1px solid var(--line); }
+/* Floated, because a legend otherwise sits on its fieldset's top border. */
+.vform-section legend {
+  float: left; width: 100%; margin-bottom: var(--sp-4); padding: 0;
+  font-size: var(--fs-lg); line-height: var(--lh-lg); letter-spacing: var(--tr-lg); font-weight: 650;
 }
-.formactions .spacer { margin-right: auto; }
+.vform-section legend + * { clear: both; }
+.vform-section .sub { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-muted); }
+.vform-section legend:has(+ .sub) { margin-bottom: .15rem; }
+.vgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+.vgrid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.regrow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); margin-bottom: var(--sp-4); }
+/* Level with the input, past the label above it. */
+.regpreview { padding-top: 1.45rem; min-width: 0; }
+.regpreview.is-empty .plate-text { opacity: .35; }
+
+.errsum {
+  display: flex; gap: var(--sp-3); max-width: 48rem;
+  margin-bottom: var(--sp-5); padding: var(--sp-4) var(--sp-5); border-color: var(--text);
+}
+.errsum ul { margin: var(--sp-1) 0 0; padding: 0; list-style: none; }
+.errsum a { display: inline-block; padding: .2rem 0; color: var(--text); font-size: var(--fs-sm); }
+
+.savebar {
+  display: flex; justify-content: flex-end; gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-5); border-top: 1px solid var(--line);
+  background: var(--surface); border-radius: 0 0 var(--r-lg) var(--r-lg);
+}
+
+@media (max-width: 900px) {
+  .savebar {
+    position: sticky; z-index: 10; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom));
+    padding-block: var(--sp-3);
+  }
+  .savebar .btn { flex: 1; }
+  /* A focused field stops clear of the bars above and below it. */
+  .vform .input { scroll-margin: 6rem 0 calc(var(--tabbar) + 7rem + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 640px) {
+  .vform-section { padding-inline: var(--sp-4); }
+  .vgrid, .regrow { grid-template-columns: minmax(0, 1fr); }
+  .vgrid.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .regpreview { padding-top: 0; }
+  .savebar { padding-inline: var(--sp-4); }
+}
+@media (pointer: coarse) {
+  .errsum a { padding: .8rem 0; }
+}
 
 /* ── people ───────────────────────────────────────────────────────────── */
 
-.users { min-width: 46rem; }
-.users .uname { display: block; font-weight: 600; color: var(--text); }
-.users .uemail { display: block; color: var(--text-muted); }
-.uactions { display: flex; gap: var(--sp-2); justify-content: flex-end; }
-.uactions form { margin: 0; }
-.card-pad + .empty { padding-block: var(--sp-2) var(--sp-8); }
-.addrow { display: flex; gap: var(--sp-3); align-items: flex-end; flex-wrap: wrap; margin: 0 0 var(--sp-3); }
-.addrow .field { flex: 2 1 15rem; }
-.addrow .field + .field { flex: 1 1 10rem; }
+.people { display: grid; gap: var(--sp-8); }
+.person-line { display: block; }
+.person .badge { margin-left: .3rem; vertical-align: .1em; }
+.person-acts { display: flex; gap: var(--sp-2); flex: none; }
+.person-acts form { margin: 0; }
+.devnote { display: flex; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); }
+.devnote p { max-width: 44rem; margin: 0; color: var(--text-muted); }
+.devnote b { color: var(--text); }
+.people p.list-row { margin: 0; color: var(--text-muted); }
+.addperson { flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); margin: 0; padding-block: var(--sp-4); }
+.addperson .field { flex: 2 1 15rem; }
+.addperson .field + .field { flex: 1 1 10rem; }
 
-/* ── sign-in and waiting room ─────────────────────────────────────────── */
+@media (max-width: 760px) {
+  .list-row.person { flex-wrap: wrap; gap: var(--sp-3); }
+  .person .list-main { flex-basis: 100%; }
+  .person-acts { flex-wrap: wrap; width: 100%; justify-content: flex-end; }
+}
 
-.centered { min-height: 100dvh; display: grid; place-items: center; padding: var(--sp-6) var(--sp-4); }
-.authcard { width: min(24rem, 100%); padding: var(--sp-8) var(--sp-6); text-align: center; box-shadow: var(--elev-2); }
-.authcard .brand { margin-bottom: var(--sp-6); }
-.authcard h1 { font-size: var(--fs-xl); letter-spacing: var(--tr-xl); margin-bottom: var(--sp-2); }
-.authcard form { margin: 0; }
-.authlead { margin-bottom: var(--sp-5); font-size: var(--fs-md); color: var(--text-muted); }
-.authlead b { color: var(--text); overflow-wrap: anywhere; }
-.authnote { margin: var(--sp-5) 0 0; font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-muted); }
-.waitactions { display: flex; gap: var(--sp-2); justify-content: center; }
+/* ── sign-in, waiting room and the demo provider ──────────────────────── */
+
+.gate {
+  min-height: 100dvh; display: grid; place-items: center;
+  padding: max(var(--sp-6), env(safe-area-inset-top)) var(--sp-4) max(var(--sp-6), env(safe-area-inset-bottom));
+}
+.gatecard { width: min(25rem, 100%); min-width: 0; padding: var(--sp-8); }
+.gatecard.card { box-shadow: var(--elev-2); border-radius: var(--r-xl); }
+.gatecard .brand { margin-bottom: var(--sp-8); }
+.gatecard h1 { margin-bottom: var(--sp-2); }
+.gatelead { margin-bottom: var(--sp-6); color: var(--text-muted); }
+.gatelead b { color: var(--text); }
+.gatecard form { display: grid; gap: var(--sp-4); margin: 0; }
+.gatenote { margin: var(--sp-5) 0 0; font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-muted); }
+.gateacts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+
+.gatesteps { display: grid; gap: var(--sp-5); margin: 0 0 var(--sp-6); padding: 0; list-style: none; }
+.gatesteps li { position: relative; display: flex; gap: var(--sp-3); }
+.gatesteps li + li::before {
+  content: ""; position: absolute; left: calc(.625rem - 1px); bottom: calc(100% - .1rem);
+  width: 2px; height: calc(var(--sp-5) + 1.1rem); background: var(--line-strong);
+}
+.gatesteps .step-mark { flex: none; margin-top: .1rem; }
+.gatesteps div { min-width: 0; }
+.gatesteps b, .gatesteps div > span { display: block; overflow-wrap: anywhere; }
+.gatesteps div > span { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-muted); }
+
+/* Nothing like the app's own pages: a dashed frame under a striped band. */
+.simcard { border: 2px dashed var(--line-control); border-radius: var(--r-lg); overflow: hidden; padding-block: 0 var(--sp-5); }
+.simband {
+  display: flex; align-items: center; gap: var(--sp-4);
+  margin: 0 calc(-1 * var(--sp-8)) var(--sp-6); padding: .55rem 0;
+  background: var(--inverse); color: var(--inverse-text); font-weight: 650;
+}
+.simband::before, .simband::after {
+  content: ""; flex: 1; height: 1rem;
+  background: repeating-linear-gradient(-55deg, var(--inverse-text) 0 .4rem, transparent .4rem .9rem);
+}
+.simcard h2 { margin: 0 0 var(--sp-3); }
+.simcard form + h2 { margin-top: var(--sp-6); }
+.simcard form + form { margin-top: var(--sp-2); }
+.gatecard .simpeople { gap: 0; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); }
+.simpeople .list-row { padding-inline: var(--sp-4); }
+.simpeople .list-row + .list-row::before { left: var(--sp-4); }
+.simpeople .list-main > span { display: block; }
+.simpeople .icon { color: var(--text-faint); }
+
+/* On a phone the page itself is the card. */
+@media (max-width: 480px) {
+  .gatecard.card { padding: 0 var(--sp-1); border: 0; background: none; box-shadow: none; }
+  .simcard { padding-inline: var(--sp-5); padding-bottom: var(--sp-5); }
+  .simband { margin-inline: calc(-1 * var(--sp-5)); }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .step:hover { z-index: 3; }
+  .step:hover .step-tip { opacity: 1; transform: none; pointer-events: auto; }
+  .step:hover .step-label { color: var(--text); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .step-tip { transform: none; }
+}
+@media (forced-colors: active) {
+  .step-tip { border: 1px solid; }
+  .step-mark, .simband::before, .simband::after { forced-color-adjust: none; }
+}
 
 /* ── costs ────────────────────────────────────────────────────────────── */
 
@@ -456,11 +668,8 @@ td > .doc:focus-visible { outline-offset: -3px; }
 
 /* ── narrow ───────────────────────────────────────────────────────────── */
 
-@media (max-width: 1100px) {
-  .detail { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 640px) {
-  .list-row, .card-head, .formsection, .card-pad { padding-inline: var(--sp-4); }
+  .list-row, .card-head, .card-pad { padding-inline: var(--sp-4); }
   .list-row + .list-row::before { left: var(--sp-4); }
 }
 
@@ -477,6 +686,5 @@ td > .doc:focus-visible { outline-offset: -3px; }
 }
 @media (forced-colors: active) {
   .mainnav a[aria-current="page"], .tabbar a[aria-current="page"] { outline: 2px solid Highlight; outline-offset: -2px; }
-  .step, .nowtick { forced-color-adjust: none; }
   .devbanner { border-bottom: 3px solid; }
 }

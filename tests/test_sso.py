@@ -3,6 +3,7 @@ provider has to make before an address is trusted. Accounts live in a dict."""
 
 import base64
 import json
+import re
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -116,6 +117,15 @@ def test_a_made_up_person_waits_for_approval(client, mock_mode):
     r = client.get(choose(client, "other", name="Asha", email="Asha@Demo.example"))
     assert r.headers["location"] == "/pending"
     assert "asha@demo.example" in client.get("/pending").text
+
+
+def test_checking_again_says_it_looked(client, mock_mode):
+    client.get(choose(client, "new-starter"))
+    first = client.get("/pending").text
+    again = re.search(r'href="(/pending[^"]*)"', first)[1]
+    assert "Not approved yet" not in first
+    assert "Not approved yet" in client.get(again).text
+    assert 'action="/logout"' in first
 
 
 @pytest.mark.parametrize("form", [

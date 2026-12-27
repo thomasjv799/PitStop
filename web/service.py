@@ -10,7 +10,8 @@ from typing import Any, Iterable, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from web.config import (
-    DOCUMENTS, REMINDER_OFFSETS, SOON_DAYS, TIMELINE_FUTURE, TIMELINE_PAST,
+    DOCUMENTS, REMINDER_CATCH_UP_DAYS, REMINDER_OFFSETS, SOON_DAYS,
+    TIMELINE_FUTURE, TIMELINE_PAST,
 )
 
 # U+2212 MINUS SIGN — the design uses it for overdue counts, and it lines up
@@ -554,23 +555,116 @@ def detail_fields(vehicle: dict) -> list[dict[str, str]]:
     return out
 
 
-def ladder(cell: dict, fired: set[int]) -> list[dict[str, Any]]:
-    """The nine cron offsets for one document, each marked lit or not.
+# Which columns sit together on the vehicle page.
+DETAIL_GROUPS = (
+    ("Vehicle", ("nickname", "manufacturer", "model", "vehicle_class", "fuel_type",
+                 "emission_norms")),
+    ("Registration", ("registration_number", "owner_name", "registration_date", "rto",
+                      "state", "status")),
+    ("Insurance", ("insurance_company", "insurance_policy_no")),
+    ("Permit", ("permit_type", "permit_no")),
+)
+
+
+def detail_groups(vehicle: dict, archived: bool) -> list[dict[str, Any]]:
+    """The same fields, grouped, with the empty ones set apart."""
+    fields = {f["key"]: f for f in detail_fields(vehicle)}
+    fields["status"] = {**fields["status"], "empty": False,
+                        "value": "Archived" if archived else "Active"}
+    return [{
+        "title": title,
+        "filled": [fields[k] for k in keys if not fields[k]["empty"]],
+        "missing": [fields[k] for k in keys if fields[k]["empty"]],
+    } for title, keys in DETAIL_GROUPS]
+
+
+def _count(days: int) -> str:
+    return f"{days} day{'' if days == 1 else 's'}"
+
+
+def offset_words(offset: int) -> str:
+    if offset == 0:
+        return "On the expiry day"
+    return f"{_count(abs(offset))} {'before' if offset < 0 else 'after'}"
+
+
+STEP_TEXT = {"sent": "Sent", "missed": "Missed", "next": "Next",
+             "upcoming": "Upcoming", "off": "Off"}
+
+
+def ladder(cell: dict, fired: set[int], reminders_on: bool = True) -> list[dict[str, Any]]:
+    """The nine cron offsets for one document, and what became of each.
 
     `fired` is the set of trigger_offsets already logged against this
-    document's *current* expiry date.
+    document's *current* expiry date. An offset that passed without a log row
+    was missed, unless the sweep is still inside its catch-up window.
     """
-    steps = []
+    steps, days = [], cell["days"]
+    can_send = [] if days is None or not reminders_on else [
+        o for o in REMINDER_OFFSETS
+        if o not in fired and o + days >= -REMINDER_CATCH_UP_DAYS]
     for offset in REMINDER_OFFSETS:
+        if offset in fired:
+            state = "sent"
+        elif offset in can_send:
+            state = "next" if offset == can_send[0] else "upcoming"
+        else:
+            ahead = days is not None and offset + days >= -REMINDER_CATCH_UP_DAYS
+            state = "off" if ahead else "missed"
         sign = "−" if offset < 0 else "+"
         steps.append({
             "offset": offset,
             "label": f"{sign}{abs(offset)}d",
             "fired": offset in fired,
             "date_text": format_date(offset_date(cell["date"], offset)) if cell["date"] else "",
-            "is_next": offset == cell["next_offset"],
+            "long_date_text": (
+                format_long_date(offset_date(cell["date"], offset)) if cell["date"] else ""),
+            "when": offset_words(offset),
+            "state": state,
+            "state_text": STEP_TEXT[state],
+            "is_next": state == "next",
+            "due": days is not None and offset + days <= 0,
         })
     return steps
+
+
+def _status_text(cell: dict) -> str:
+    """A document's standing in words: `11 days overdue`, `Clear`."""
+    days = cell["days"]
+    if cell["status"] == "na":
+        return "No date"
+    if cell["status"] == "snoozed":
+        return "Paused"
+    if days < 0:
+        return f"{_count(-days)} overdue"
+    if cell["status"] == "ok":
+        return "Clear"
+    return f"{_count(days)} left" if days else "Expires today"
+
+
+def _reminder_text(cell: dict, steps: list[dict], archived: bool) -> str:
+    """The ladder in a sentence, so nobody has to decode it."""
+    sent = sum(1 for s in steps if s["state"] == "sent")
+    missed = sum(1 for s in steps if s["state"] == "missed")
+    text = f"{sent} of {len(steps)} reminders sent{f', {missed} missed' if missed else ''}."
+    if archived:
+        return f"{text} Off while the vehicle is archived."
+    if cell["status"] == "snoozed":
+        until = format_long_date(cell["snoozed_until"]) or "someone resumes them"
+        reason = f" Reason: {cell['snooze_reason']}" if cell["snooze_reason"] else ""
+        return f"{text} Paused until {until}.{reason}"
+    upcoming = next((s for s in steps if s["is_next"]), None)
+    if not upcoming:
+        return f"{text} There are no more to send."
+    if upcoming["due"]:
+        return f"{text} The next is due today."
+    return f"{text} Next on {upcoming['long_date_text']}."
+
+
+def _urgency(cell: dict) -> tuple[int, int]:
+    """Nearest expiry first, then what was paused, then what has no date."""
+    rank = {"snoozed": 1, "na": 2}.get(cell["status"], 0)
+    return rank, cell["days"] or 0
 
 
 def index_fired(log_rows: Iterable[dict]) -> dict[tuple[str, date], set[int]]:
@@ -597,16 +691,20 @@ def build_detail(
     documents = []
     for cell in row["cells"]:
         already = fired.get((cell["field"], cell["date"]), set()) if cell["date"] else set()
+        steps = ladder(cell, already,
+                       reminders_on=not row["archived"] and cell["status"] != "snoozed")
         documents.append({
             **cell,
             "reminders_sent": len(already),
-            "ladder": ladder(cell, already),
-            "headline": _headline(cell),
+            "ladder": steps,
+            "status_text": _status_text(cell),
+            "reminder_text": _reminder_text(cell, steps, row["archived"]),
         })
+    documents.sort(key=_urgency)
 
     return {
         **row,
-        "fields": detail_fields(vehicle),
+        "groups": detail_groups(vehicle, row["archived"]),
         "documents": documents,
     }
 
@@ -699,7 +797,7 @@ def validate_vehicle(form: dict, existing_registration: Optional[str] = None) ->
         errors["registration_number"] = "A registration number is required."
     elif len(registration) > REGISTRATION_MAX:
         errors["registration_number"] = (
-            f"That is longer than {REGISTRATION_MAX} characters."
+            f"That registration is longer than {REGISTRATION_MAX} characters."
         )
     elif not any(c.isdigit() for c in registration):
         errors["registration_number"] = "A registration number needs at least one digit."
