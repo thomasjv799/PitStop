@@ -114,6 +114,7 @@ def account(request: Request) -> dict[str, Any]:
         "name": row["name"] or user.get("name", ""),
         "role": row["role"],
         "approved": row["approved_at"] is not None,
+        "approved_at": row["approved_at"],
     }
 
 

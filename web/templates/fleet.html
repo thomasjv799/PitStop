@@ -13,6 +13,7 @@
     </div>
   </div>
   <div class="headactions">
+    {% if rows %}<a class="btn" href="/fleet.csv?scope={{ scope }}">{{ icon("download", 17) }}Download CSV</a>{% endif %}
     <a class="btn btn-primary" href="/vehicles/new">
       {{ icon("plus", 17) }}Add vehicle
     </a>

@@ -1,0 +1,78 @@
+{% extends "_shell.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Calendar link · PitStop{% endblock %}
+
+{% block main %}
+<div class="pagehead">
+  <div>
+    <div class="crumb"><a href="/timeline">Timeline</a></div>
+    <h1>Calendar link</h1>
+    <div class="sub">See every expiry in the calendar you already use. When you renew a document, its event moves.</div>
+  </div>
+</div>
+
+<div class="card form calendar">
+  <section class="formsection">
+    <h2 id="link-title">Your private link</h2>
+    <p class="sub">Add it to any calendar app as a subscription, not as an import.</p>
+    <div class="copyrow">
+      <input class="input" id="feed-link" type="text" readonly value="{{ link }}"
+             aria-labelledby="link-title" aria-describedby="link-note" spellcheck="false">
+      <button class="btn btn-primary" type="button" id="copy-link">{{ icon("link", 17) }}Copy link</button>
+    </div>
+    <p class="linknote" id="link-note">{{ icon("warning", 17) }}<span>Anyone with this link can see
+      each vehicle's name, registration and expiry dates without signing in. Keep it to yourself.</span></p>
+    {% if not lasts %}
+    <p class="linknote">{{ icon("info", 17) }}<span>This link stops when the app restarts, because
+      <code>SESSION_SECRET</code> is not set.</span></p>
+    {% endif %}
+  </section>
+
+  <section class="formsection">
+    <h2>Apple Calendar</h2>
+    <p class="sub">On an iPhone, iPad or Mac. Calendar asks before it subscribes.</p>
+    <a class="btn" href="{{ webcal }}">{{ icon("calendar", 17) }}Open in Apple Calendar</a>
+  </section>
+
+  <section class="formsection">
+    <h2>Google Calendar</h2>
+    <p class="sub">Add it on a computer. It then shows in the phone app too.</p>
+    <ol class="steps">
+      <li>Copy the link above.</li>
+      <li>Open <a href="https://calendar.google.com" target="_blank" rel="noopener noreferrer">Google Calendar</a>.
+        Beside Other calendars, choose + and then From URL.</li>
+      <li>Paste the link and choose Add calendar.</li>
+    </ol>
+    <p class="sub">Google decides when to check for changes, and it can take a day. It only works when
+      PitStop is on the public internet.</p>
+  </section>
+
+  <section class="formsection">
+    <h2>If the link gets out</h2>
+    {% if user.mode == 'dev' %}
+    <p class="sub">In dev mode every link ends when <code>SESSION_SECRET</code> changes.</p>
+    {% else %}
+    <p class="sub">Ask {{ 'another' if user.role == 'admin' else 'an' }} admin to revoke your access on
+      the People page and approve you again. The old link stops at once, and this page shows a new one.</p>
+    <p class="sub">Changing <code>SESSION_SECRET</code> ends everybody's link, and signs everybody out.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById("copy-link").addEventListener("click", async function () {
+  var field = document.getElementById("feed-link");
+  try {
+    await navigator.clipboard.writeText(field.value);
+    PitStop.toast("Link copied");
+  } catch (e) {
+    // There is no clipboard on a plain http address, so leave it one keystroke away.
+    field.focus();
+    field.select();
+    PitStop.toast("Press copy on your keyboard, or hold the link to copy it");
+  }
+});
+</script>
+{% endblock %}
