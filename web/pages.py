@@ -5,7 +5,7 @@ importing the application that registers it.
 """
 
 import logging
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -21,6 +21,8 @@ from web.config import (
 
 logger = logging.getLogger(__name__)
 
+INDIA = timezone(timedelta(hours=5, minutes=30))
+
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 templates.env.globals.update(
     provider_name=settings.oidc_provider_name,
@@ -34,7 +36,9 @@ templates.env.globals.update(
 
 
 def today() -> date:
-    return date.today()
+    # The owners are in India and the hosted app runs on UTC, which is still
+    # yesterday there until 05:30.
+    return datetime.now(INDIA).date()
 
 
 def load_fleet(today: date, include_archived: bool = False) -> list[dict]:
@@ -47,7 +51,7 @@ def load_fleet(today: date, include_archived: bool = False) -> list[dict]:
     )
 
 
-def _nav_for(user: dict) -> tuple[tuple[str, str, str], ...]:
+def nav_for(user: dict) -> tuple[tuple[str, str, str], ...]:
     return NAV + ADMIN_NAV if user.get("role") == "admin" else NAV
 
 
@@ -66,7 +70,7 @@ def page(request: Request, name: str, active: str, *, user: dict, **context):
     return templates.TemplateResponse(request, name, {
         "active": active,
         "user": user,
-        "nav": _nav_for(user),
+        "nav": nav_for(user),
         "pending_badge": _pending_badge(user),
         "today_text": service.format_long_date(today()),
         # Every dialog posts this, so an action lands back where it started.

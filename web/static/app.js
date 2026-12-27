@@ -56,7 +56,7 @@
   // opening, dragging, letting go and closing. A CSS transition cannot be
   // caught mid-flight or take over the finger's speed; this can.
 
-  var narrow = window.matchMedia("(max-width: 640px)");
+  var narrow = window.matchMedia("(max-width: 40em)");
   var coarse = window.matchMedia("(pointer: coarse)");
   var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -341,8 +341,10 @@
     function ladderText(d) {
       if (d.status === "na") return "";
       var line = d.sent + " of " + d.total + " reminders sent";
+      if (d.archived) return line + ". Off while the vehicle is archived.";
       if (d.status === "snoozed") return line + ". The sweep skips this document while it is paused.";
       if (d.nextOffset === "") return line + ". There are no more to send.";
+      if (d.nextDate === "today") return line + ". The next is due today.";
       return line + ". Next on " + d.nextDate + ".";
     }
 
@@ -372,7 +374,7 @@
 
       // A paused document offers Resume instead of another Snooze; renewing
       // stays available either way.
-      forms.snooze.hidden = d.status === "snoozed";
+      forms.snooze.hidden = d.status === "snoozed" || Boolean(d.archived);
       forms.unsnooze.hidden = d.status !== "snoozed";
 
       PitStop.dialog.open(dialog, { trigger: cell, instant: event.detail === 0 });
@@ -396,6 +398,30 @@
       form.action = "/vehicles/" + encodeURIComponent(trigger.dataset.reg) + "/delete";
       form.reset();
       PitStop.dialog.open(dialog, { trigger: trigger, instant: event.detail === 0 });
+    });
+  }
+
+  // ── costs ──────────────────────────────────────────────────────────────
+  // One confirmation for every row, and the add form reopened, at the mistake,
+  // when the server sent it back.
+
+  function initCosts() {
+    var remove = document.getElementById("cost-delete-dialog");
+    document.addEventListener("click", function (event) {
+      var trigger = event.target.closest('[data-action="open-cost-delete"]');
+      if (!trigger || !remove) return;
+      fill(remove, "cost-what", trigger.dataset.what);
+      remove.querySelector("form").action = "/costs/" + encodeURIComponent(trigger.dataset.costId) + "/delete";
+      PitStop.dialog.open(remove, {
+        trigger: trigger, instant: event.detail === 0,
+        focus: remove.querySelector('.dialog-actions [data-action="close"]')
+      });
+    });
+
+    var add = document.querySelector("#cost-dialog[data-has-errors]");
+    if (add) PitStop.dialog.open(add, {
+      instant: true, focus: add.querySelector('[aria-invalid="true"]'),
+      trigger: document.querySelector('[data-dialog-open="cost-dialog"]')
     });
   }
 
@@ -436,26 +462,52 @@
 
   // ── fleet search ───────────────────────────────────────────────────────
 
+  // Each vehicle is on the page twice, as a table row and as a phone's card, so
+  // both are filtered and vehicles are counted, not elements.
+
   function initFleetSearch() {
     var input = document.getElementById("fleet-search");
     if (!input) return;
-    var rows = document.querySelectorAll("[data-vehicle-row]");
+    var rows = Array.from(document.querySelectorAll("[data-vehicle-row]"));
+    var results = document.querySelector("[data-fleet-results]");
     var count = document.getElementById("fleet-count");
     var none = document.getElementById("fleet-no-results");
+
+    function vehicles(list) {
+      return new Set(list.map(function (row) { return row.dataset.vehicleRow; })).size;
+    }
+    var total = vehicles(rows);
 
     function plain(text) { return text.toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, ""); }
 
     function filter() {
-      var query = plain(input.value), visible = 0;
-      rows.forEach(function (row) {
-        row.hidden = !plain(row.dataset.search).includes(query);
-        if (!row.hidden) visible++;
-      });
-      count.textContent = visible + (visible === 1 ? " vehicle" : " vehicles");
+      var query = plain(input.value);
+      rows.forEach(function (row) { row.hidden = !plain(row.dataset.search).includes(query); });
+      var visible = vehicles(rows.filter(function (row) { return !row.hidden; }));
+      count.textContent = (query ? visible + " of " : "") + total + (total === 1 ? " vehicle" : " vehicles");
+      results.hidden = visible === 0;
       none.hidden = visible !== 0;
     }
     input.addEventListener("input", filter);
     if (input.value) filter();      // the browser restored a search on Back
+
+    document.addEventListener("click", function (event) {
+      if (!event.target.closest('[data-action="clear-search"]')) return;
+      input.value = "";
+      filter();
+      input.focus();
+    });
+
+    // "/" goes to the search, as it does on most sites with one, unless it is
+    // being typed into something or a dialog has the screen.
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+      event.preventDefault();
+      input.focus();
+      input.select();
+    });
   }
 
   // ── toast ──────────────────────────────────────────────────────────────
@@ -477,6 +529,7 @@
   initDialogs();
   initDocDialog();
   initDeleteDialog();
+  initCosts();
   initForms();
   initFleetSearch();
 })();

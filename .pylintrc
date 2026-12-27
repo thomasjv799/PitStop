@@ -28,6 +28,8 @@ disable=
 
 [FORMAT]
 max-line-length=110
+# One test module covers every route; splitting it by size would hide gaps.
+max-module-lines=1500
 
 [DESIGN]
 max-args=9

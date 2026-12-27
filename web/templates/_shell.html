@@ -12,7 +12,7 @@
   <header class="sidebar">
     <a class="brand" href="/">{{ mark(24) }}PitStop</a>
 
-    {# SLOT search button, wide screens. Opens what _palette.html defines. #}
+    <button class="searchbtn" type="button" data-palette-open aria-haspopup="dialog">{{ icon("search", 18) }}Search<kbd data-palette-hint aria-hidden="true"></kbd></button>
 
     <nav class="mainnav" aria-label="Main navigation">
       {% for key, href, label in nav %}
@@ -26,6 +26,7 @@
       <div class="account">
         <div class="who"><b class="truncate">{{ user.name or user.sub }}</b>
           <span>{{ 'Dev mode' if user.mode == 'dev' else 'Admin' if user.role == 'admin' else 'Member' }}</span></div>
+        <a class="iconbtn" href="/calendar" title="Calendar link" aria-label="Calendar link">{{ icon("calendar") }}</a>
         <form method="post" action="/logout">
           <button class="iconbtn" type="submit" title="Sign out" aria-label="Sign out">{{ icon("signout") }}</button>
         </form>
@@ -51,7 +52,7 @@
     <header class="topbar">
       <a class="brand" href="/">{{ mark(22) }}PitStop</a>
       <div class="topbar-actions">
-        {# SLOT search button, phones: an .iconbtn before the account button. #}
+        <button class="iconbtn" type="button" data-palette-open aria-label="Search" aria-haspopup="dialog">{{ icon("search", 22) }}</button>
         <button class="iconbtn" type="button" data-dialog-open="account-dialog" aria-label="Account and theme" aria-haspopup="dialog">{{ icon("user", 22) }}</button>
       </div>
     </header>
@@ -80,6 +81,7 @@
   </div>
   <div class="dialog-body account-sheet">
     <div class="field"><span class="label">Theme</span>{{ themecontrol(labels=true) }}</div>
+    <a class="btn btn-block" href="/calendar">{{ icon("calendar", 18) }}Calendar link</a>
     <form method="post" action="/logout">
       <button class="btn btn-block" type="submit">{{ icon("signout", 18) }}Sign out</button>
     </form>

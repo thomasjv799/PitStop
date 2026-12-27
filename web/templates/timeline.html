@@ -1,5 +1,6 @@
 {% extends "_shell.html" %}
 {% from "_macros.html" import plate %}
+{% from "_overview.html" import docline, leaf, marktitle, nextup, tone %}
 {% from "_icons.html" import icon %}
 {% block title %}Timeline · PitStop{% endblock %}
 
@@ -8,51 +9,83 @@
   <div>
     <h1>Timeline</h1>
     <div class="sub">
-      <span>{{ past }} days back to {{ future }} days ahead · {{ today_text }}
-      {%- if clear %} · {{ clear }} vehicle{{ '' if clear == 1 else 's' }} clear of the window{% endif %}</span>
+      <span>Everything overdue, and the next {{ future }} days
+      {%- if clear and rows %} · {{ clear }} vehicle{{ ' has' if clear == 1 else 's have' }} nothing to show{% endif %}</span>
     </div>
   </div>
+  <div class="headactions"><a class="btn" href="/calendar">{{ icon("calendar", 17) }}Add to calendar</a></div>
 </div>
 
 {% if rows %}
-<div class="card scroll-x">
-  <div class="tl-axis">
+{# Wide: a rail per vehicle. Each chip's side and lane come from
+   service.timeline_rows, which is what keeps them from overlapping. #}
+<div class="card tl-wide" style="--rail-min:{{ rail_min }}px">
+  <div class="tl-axis" aria-hidden="true">
     <span></span>
     <div class="rail">
-      {% for tick in ticks %}
-      <span class="tick{% if tick.is_today %} today{% endif %}" style="left:{{ tick.left }}%">{{ tick.label }}</span>
-      {% endfor %}
+      {% for m in months %}{% if m.label %}<span class="tl-month" style="left:{{ m.left }}%">{{ m.label }}</span>{% endif %}{% endfor %}
+      <span class="tl-today" style="left:{{ today_position }}%">Today</span>
     </div>
   </div>
-
-  {% for row in rows %}
-  <div class="tl-row">
-    <a class="tl-label" href="/vehicles/{{ row.registration_number }}">
-      <span class="vname">{{ row.nickname }}</span>
-      {{ plate(row.registration_number, "sm") }}
-    </a>
-    <div class="rail" style="height:{{ row.marks | length * 30 }}px">
-      <span class="nowline" style="left:{{ today_position }}%"></span>
-      {% for m in row.marks %}
-      <a href="/vehicles/{{ row.registration_number }}" class="mark {{ 'over' if m.status == 'overdue' else m.status }}" style="left:{{ m.left }}%;top:{{ loop.index0 * 30 + 3 }}px;{% if m.left > 85 %}transform:translateX(-100%);{% endif %}"
-            title="{{ m.long_label }} · {{ m.date_text }} · {{ m.days_text }}">
-        {{ m.label }}{% if m.status == 'snoozed' %} · snoozed{% endif %}
+  <ul class="plainlist">
+    {% for row in rows %}
+    <li class="tl-row">
+      <a class="tl-label" href="/vehicles/{{ row.registration_number }}">
+        <span class="tl-name">{{ row.nickname }}</span>
+        {{ plate(row.registration_number, "sm") }}
       </a>
+      <div class="rail" style="--lanes:{{ row.lanes }}">
+        {% for m in months %}<span class="gridline" style="left:{{ m.left }}%"></span>{% endfor %}
+        <span class="nowline" style="left:{{ today_position }}%"></span>
+        <ul class="plainlist">
+          {% for m in row.marks %}
+          <li><a href="/vehicles/{{ row.registration_number }}" class="mark tone-{{ tone(m.status) }}{{ ' flipped' if m.flipped }}"
+                 style="{% if m.flipped %}right:{{ (100 - m.left) | round(2) }}%{% else %}left:{{ m.left }}%{% endif %};--at:{{ m.lane }}"
+                 title="{{ m.long_label }} · {{ row.nickname }}, {{ m.state_text }}, {{ m.long_date_text }}"
+                 aria-label="{{ m.long_label }} · {{ row.nickname }}, {{ m.state_text }}, {{ m.long_date_text }}"><span>{{ m.text }}</span></a></li>
+          {% endfor %}
+        </ul>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+<p class="page-note tl-wide">Older than {{ past }} days sits at the left edge.</p>
+
+{# Narrow: the same documents as a list. Today comes first, so it is on screen
+   without scrolling to it. #}
+<div class="tl-list">
+  <p class="tl-now">Today, {{ today_text }}</p>
+  {% for group in groups %}
+  <section aria-labelledby="m-{{ loop.index }}">
+    <div class="sectionhead"><h2 id="m-{{ loop.index }}">{{ group.title }}</h2><span class="sub num">{{ group.entries | length }}<span class="sr-only"> document{{ '' if group.entries | length == 1 else 's' }}</span></span></div>
+    <ul class="card list plainlist">
+      {% for item in group.entries %}
+      <li><a class="list-row" href="/vehicles/{{ item.registration_number }}">
+        {{ leaf(item) }}
+        <span class="list-main">{{ docline(item) }}</span>
+        {{ icon("chevron", 18, "faint") }}
+      </a></li>
       {% endfor %}
-    </div>
-  </div>
+    </ul>
+  </section>
   {% endfor %}
 </div>
-
-<p class="tl-note">
-  Only documents falling inside the window are plotted. Anything more than
-  {{ past }} days overdue is pinned to the left edge.
-</p>
-{% else %}
+{% elif clear %}
 <div class="card empty">
   {{ icon("calendar", 28) }}
-  <h2>Nothing on the horizon</h2>
-  <p>No document expires in the next {{ future }} days.</p>
+  <h2>Nothing in the next {{ future }} days</h2>
+  {% if upcoming %}<p>{{ nextup(upcoming) }}</p>
+  {% elif dated %}<p>Reminders for every date you have recorded are paused.</p>
+  {% else %}<p>None of your vehicles has a document date recorded.</p>
+  <a class="btn" href="/fleet">Open the fleet</a>{% endif %}
+</div>
+{% else %}
+<div class="card empty">
+  {{ icon("fleet", 28) }}
+  <h2>No vehicles yet</h2>
+  <p>Add a vehicle and its document dates appear here.</p>
+  <a class="btn btn-primary" href="/vehicles/new">{{ icon("plus", 17) }}Add a vehicle</a>
 </div>
 {% endif %}
 {% endblock %}

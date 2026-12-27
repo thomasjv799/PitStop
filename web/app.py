@@ -1,4 +1,4 @@
-"""FastAPI app: dashboard, fleet matrix, timeline, vehicle detail, costs stub.
+"""FastAPI app: dashboard, fleet matrix, timeline, vehicle detail.
 
 Every write goes through db/client.py — the same helpers the bot's tools
 call — so the web tier adds no second way to change a vehicle.
@@ -6,20 +6,22 @@ call — so the web tier adds no second way to change a vehicle.
 
 import html
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 import psycopg2
 
 from db import client as db
 from utils import email_digest, redact
-from web import auth, service, sso_mock
+from web import auth, costs, exports, palette, service, sso_mock
 from web.config import (
     DOCUMENTS, LONG_LABELS, TIMELINE_FUTURE, TIMELINE_PAST, settings,
 )
@@ -46,10 +48,13 @@ app.add_middleware(
 )
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 app.include_router(sso_mock.router)
+app.include_router(costs.router)
+app.include_router(exports.router)
+app.include_router(palette.router)
 
 
-def _plain_page(title: str, body: str) -> HTMLResponse:
-    """A 503 with its styles inline: when the app cannot serve, neither the
+def _plain_page(title: str, body: str, status_code: int = 503) -> HTMLResponse:
+    """A page with its styles inline: when the app cannot serve, neither the
     templates nor the stylesheet can be relied on. `body` must be escaped."""
     return HTMLResponse(
         "<!doctype html><html lang=en><meta charset=utf-8>"
@@ -69,7 +74,20 @@ def _plain_page(title: str, body: str) -> HTMLResponse:
         "pre{white-space:pre-wrap;padding:1rem;border:1px solid var(--line);"
         "border-radius:10px;background:var(--panel)}</style>"
         f"<h1>{html.escape(title)}</h1>{body}</html>",
-        status_code=503,
+        status_code=status_code,
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_error(request: Request, exc: StarletteHTTPException):
+    """A person who follows an old link gets a page; anything else gets JSON."""
+    if exc.status_code != 404 or "text/html" not in request.headers.get("accept", ""):
+        return await http_exception_handler(request, exc)
+    return _plain_page(
+        "Page not found",
+        "<p>The link may be old, or the vehicle may have been renamed or deleted.</p>"
+        "<p><a href='/fleet'>Go to the fleet</a></p>",
+        status_code=404,
     )
 
 
@@ -112,35 +130,21 @@ async def _refuse_when_misconfigured(request: Request, call_next):
         )
 
 
-def _greeting(name: str) -> str:
-    """`Good morning, Thomas`. Server local time — this is a single-timezone
-    homelab app, so the server clock is the user's clock."""
-    hour = datetime.now().hour
-    part = "morning" if hour < 12 else "afternoon" if hour < 17 else "evening"
-    first = (name or "").strip().split(" ")[0]
-    return f"Good {part}, {first}" if first else f"Good {part}"
-
-
-def _sweep_line() -> str:
-    """`Last sweep 30 Aug 2026, 07:00 · 2 reminders sent`, or ''."""
-    try:
-        sweep = db.get_last_sweep()
-    except Exception:
-        logger.warning("could not read last sweep", exc_info=True)
-        return ""
-    if not sweep or not sweep.get("last_sent"):
-        return ""
-    when = sweep["last_sent"]
-    stamp = when.strftime("%d %b %Y, %H:%M") if isinstance(when, datetime) else str(when)
-    count = int(sweep.get("sent") or 0)
-    return f"Last sweep {stamp} · {count} reminder{'s' if count != 1 else ''} sent"
-
-
-def _sweep_health() -> dict:
+def _last_sweep() -> Optional[dict]:
     """Never a reason for the dashboard to fail: not knowing shows nothing."""
+    try:
+        return db.get_last_sweep()
+    except Exception as exc:
+        logger.warning("could not read the last reminder (%s)", type(exc).__name__)
+        return None
+
+
+def _sweep_health(last_sweep: Optional[dict]) -> dict:
+    """Likewise."""
     now = datetime.now(timezone.utc)
     try:
-        return service.sweep_health(db.get_last_sweep_run(), now)
+        return service.sweep_health(
+            db.get_last_sweep_run(), now, (last_sweep or {}).get("last_sent"))
     except Exception as exc:
         logger.warning("could not read sweep history (%s)", type(exc).__name__)
         return service.sweep_health(None, now)
@@ -218,17 +222,22 @@ def dashboard(
     error: Optional[str] = None,
     user: dict = Depends(auth.require_approved),
 ):
-    """Counts, then the queue of documents that actually need doing."""
+    """What is due, soonest first, and what the next 90 days hold."""
     today = _today()
     fleet = load_fleet(today)
+    groups = service.queue_groups(fleet)
+    last_sweep = _last_sweep()
     return page(
         request, "dashboard.html", "dashboard",
         user=user,
-        greeting=_greeting(user.get("name") or user.get("sub", "")),
+        heading=service.queue_heading(groups) if fleet else "No vehicles yet",
         stats=service.summarise(fleet),
-        queue=service.queue_items(fleet),
-        sweep=_sweep_line(),
-        sweep_health=_sweep_health(),
+        groups=groups,
+        upcoming=service.next_due(fleet), dated=service.has_dates(fleet),
+        horizon=service.horizon(fleet, today),
+        future=TIMELINE_FUTURE,
+        last_reminder=service.last_reminder_line(last_sweep),
+        sweep_health=_sweep_health(last_sweep),
         notice=notice, error=error,
     )
 
@@ -245,7 +254,8 @@ def fleet(
     scope = scope if scope in {"all", "attention", "archived"} else "all"
 
     if scope == "archived":
-        rows = service.build_fleet(db.get_archived_vehicles(), today, db.get_active_snoozes())
+        rows = service.build_fleet(db.get_archived_vehicles(), today,
+                                   db.get_active_snoozes(), db.get_reminder_counts())
         stats = service.summarise(load_fleet(today))
     else:
         live = load_fleet(today)
@@ -254,8 +264,8 @@ def fleet(
 
     return page(
         request, "fleet.html", "fleet",
-        user=user, rows=rows, stats=stats, scope=scope,
-        sweep=_sweep_line(), notice=notice, error=error,
+        user=user, rows=[{**row, "card": service.fleet_card(row)} for row in rows],
+        stats=stats, scope=scope, notice=notice, error=error,
     )
 
 
@@ -266,17 +276,12 @@ def timeline(request: Request, user: dict = Depends(auth.require_approved)):
     rows = service.timeline_rows(fleet)
     return page(
         request, "timeline.html", "timeline",
-        user=user, rows=rows, stats=service.summarise(fleet),
-        clear=len(fleet) - len(rows),
-        today_position=service.TODAY_POSITION,
+        user=user, rows=rows, total=len(fleet), clear=len(fleet) - len(rows),
+        groups=service.timeline_groups(fleet),
+        upcoming=service.next_due(fleet), dated=service.has_dates(fleet),
+        months=service.timeline_months(today),
+        today_position=service.TODAY_POSITION, rail_min=service.RAIL_MIN,
         past=TIMELINE_PAST, future=TIMELINE_FUTURE,
-        ticks=[
-            {"label": f"−{TIMELINE_PAST}d", "left": 0},
-            {"label": "Today", "left": service.TODAY_POSITION, "is_today": True},
-            {"label": "+30d", "left": service.timeline_position(30)},
-            {"label": "+60d", "left": service.timeline_position(60)},
-            {"label": f"+{TIMELINE_FUTURE}d", "left": 100},
-        ],
     )
 
 
@@ -397,12 +402,6 @@ def vehicle_detail(
     )
 
 
-@app.get("/costs", response_class=HTMLResponse)
-def costs(request: Request, user: dict = Depends(auth.require_approved)):
-    """Placeholder. Reads nothing — see CLAUDE.md for where this is going."""
-    return page(request, "costs.html", "costs", user=user)
-
-
 @app.get("/pending", response_class=HTMLResponse)
 def pending(request: Request):
     """Signed in, not yet approved. The only page such an account can see."""
@@ -449,6 +448,14 @@ def admin_users(
     )
 
 
+def _other_admins(subject: str) -> int:
+    """Administrators left without this one, counting only those who can
+    sign in: the dummy provider's accounts cannot once a real one is in use."""
+    return db.count_web_admins(
+        exclude_subject=subject,
+        exclude_prefix=auth.MOCK_PREFIX if settings.is_oidc else None)
+
+
 @app.post("/admin/users/{subject}/approve")
 def approve_user(
     subject: str,
@@ -459,7 +466,7 @@ def approve_user(
     # Revoking your own approval would lock you out of the page that undoes it.
     if not want and subject == user["sub"]:
         return go_back("/admin/users", error="You cannot revoke your own access.")
-    if not want and db.count_web_admins(exclude_subject=subject) == 0:
+    if not want and _other_admins(subject) == 0:
         return go_back("/admin/users", error="That is the last admin — approve someone else first.")
     if not db.set_web_user_approved(subject, want, auth.actor(user)):
         return go_back("/admin/users", error="No such account.")
@@ -475,7 +482,7 @@ def set_role(
 ):
     if role not in ("admin", "member"):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown role {role!r}")
-    if role == "member" and db.count_web_admins(exclude_subject=subject) == 0:
+    if role == "member" and _other_admins(subject) == 0:
         return go_back("/admin/users", error="That is the last admin — promote someone else first.")
     if not db.set_web_user_role(subject, role):
         return go_back("/admin/users", error="No such account.")
@@ -488,7 +495,7 @@ def delete_user(subject: str, user: dict = Depends(auth.require_admin)):
     """Remove the account row. They can sign in again, but land unapproved."""
     if subject == user["sub"]:
         return go_back("/admin/users", error="You cannot remove your own account.")
-    if db.count_web_admins(exclude_subject=subject) == 0:
+    if _other_admins(subject) == 0:
         return go_back("/admin/users", error="That is the last admin.")
     if not db.delete_web_user(subject):
         return go_back("/admin/users", error="No such account.")
@@ -574,6 +581,7 @@ def renew(
     registration: str,
     field: str = Form(...),
     new_date: str = Form(...),
+    cost: str = Form(""),
     back: str = Form("/"),
     user: dict = Depends(auth.require_approved),
 ):
@@ -582,22 +590,32 @@ def renew(
     Writing a new date is all that is needed to restart the reminder cycle:
     reminder_log is keyed on the expiry date, so rows against the old date
     stop matching and the sweep begins again at −7d.
+
+    The cost is optional and checked first, so a typo in it changes nothing.
+    It is saved second and separately: failing to save it never undoes, or
+    hides, a renewal that happened.
     """
     check_field(field)
-    try:
-        parsed = date.fromisoformat(new_date)
-    except ValueError:
+    parsed, _ = service.parse_optional_date(new_date)
+    if parsed is None:
         return go_back(back, error=f"{new_date!r} is not a valid date.")
+    amount, problem = costs.parse_amount(cost)
+    if problem:
+        return go_back(back, error=f"Nothing was renewed. Check the cost: {problem}")
 
     if not db.update_vehicle_field(registration, field, parsed.isoformat()):
         return go_back(back, error=f"No vehicle {registration}.")
 
     logger.info("%s renewed %s.%s to %s", auth.actor(user), redact.reg(registration),
                 field, parsed)
-    return go_back(back, notice=(
-        f"{LONG_LABELS[field]} for {registration} now expires "
-        f"{service.format_long_date(parsed)}."
-    ))
+    notice = (f"{LONG_LABELS[field]} for {registration} now expires "
+              f"{service.format_long_date(parsed)}.")
+    if amount is None:
+        return go_back(back, notice=notice)
+    not_saved = costs.record_renewal(registration, field, amount, auth.actor(user))
+    if not_saved:
+        return go_back(back, notice=notice, error=not_saved)
+    return go_back(back, notice=f"{notice} {costs.format_rupees(amount)} added to costs.")
 
 
 @app.post("/vehicles/{vehicle_id}/snooze")
@@ -620,10 +638,16 @@ def snooze(
             return go_back(back, error=f"{duration!r} is not a number of days.")
         if days < 1:
             return go_back(back, error="Snooze at least one day.")
-        until = date.today() + timedelta(days=days)
+        try:
+            until = _today() + timedelta(days=days)
+        except OverflowError:
+            return go_back(back, error="That is too many days. Pause it indefinitely instead.")
         window = f"until {service.format_long_date(until)}"
 
-    db.snooze_reminder(vehicle_id, field, until, reason.strip(), auth.actor(user))
+    try:
+        db.snooze_reminder(vehicle_id, field, until, reason.strip(), auth.actor(user))
+    except psycopg2.errors.ForeignKeyViolation:
+        return go_back(back, error="That vehicle is no longer there.")
     logger.info("%s snoozed %s.%s %s", auth.actor(user), vehicle_id, field, window)
     return go_back(back, notice=f"{LONG_LABELS[field]} snoozed {window}.")
 
@@ -665,7 +689,7 @@ def delete(
     confirm: str = Form(""),
     user: dict = Depends(auth.require_approved),
 ):
-    """Permanently remove a vehicle and its reminder history.
+    """Permanently remove a vehicle, its reminder history and its costs.
 
     The typed registration must match — this is the one action in the app
     with no undo, and a misplaced click should not be enough to trigger it.
@@ -678,4 +702,4 @@ def delete(
     if not db.delete_vehicle(registration):
         return go_back("/fleet", error=f"No vehicle {registration}.")
     logger.warning("%s permanently deleted %s", auth.actor(user), redact.reg(registration))
-    return go_back("/fleet", notice=f"{registration} and its reminder history were deleted.")
+    return go_back("/fleet", notice=f"{registration}, its reminder history and any costs were deleted.")

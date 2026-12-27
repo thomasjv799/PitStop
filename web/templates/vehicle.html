@@ -1,79 +1,127 @@
 {% extends "_shell.html" %}
-{% from "_macros.html" import badge, cellattrs, plate %}
+{% from "_macros.html" import cellattrs, plate %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ v.nickname }} · PitStop{% endblock %}
 
 {% block main %}
-<div class="pagehead">
-  <div>
-    <div class="crumb"><a href="/fleet">Fleet</a></div>
-    <h1>{{ v.nickname }}{% if v.archived %} <span class="badge badge-mute">archived</span>{% endif %}</h1>
-    <div class="sub">{{ plate(v.registration_number, "lg") }}{% if v.owner_name %}<span>{{ v.owner_name }}</span>{% endif %}</div>
+{% set edit_url = "/vehicles/" ~ v.registration_number ~ "/edit" %}
+<div class="crumb"><a href="/fleet{{ '?scope=archived' if v.archived }}">{{ 'Archived vehicles' if v.archived else 'Fleet' }}</a></div>
+<div class="vhead{{ ' is-archived' if v.archived }}">
+  {{ plate(v.registration_number, "lg") }}
+  <div class="vhead-name">
+    {# With no nickname the plate already says it all, but the page still needs a heading. #}
+    <h1{% if v.nickname == v.registration_number %} class="sr-only"{% endif %}>{{ v.nickname }}</h1>
+    <p class="sub">{{ v.owner_name or "No owner recorded" }}{% if v.archived %} <span class="badge badge-mute">Archived</span>{% endif %}</p>
   </div>
-  <div class="headactions">
-    <a class="btn" href="/vehicles/{{ v.registration_number }}/edit">
-      {{ icon("edit", 17) }}Edit
-    </a>
-    <form method="post" action="/vehicles/{{ v.registration_number }}/archive">
-      <input type="hidden" name="archived" value="{{ '0' if v.archived else '1' }}">
-      <button class="btn{% if v.archived %} btn-primary{% endif %}" type="submit">
-        {{ icon("restore" if v.archived else "archive", 17) }}{{ 'Restore' if v.archived else 'Archive' }}
-      </button>
-    </form>
-    <button class="btn btn-danger" type="button" data-action="open-delete" aria-haspopup="dialog"
-            data-reg="{{ v.registration_number }}" data-nickname="{{ v.nickname }}">
-      {{ icon("trash", 17) }}Delete
-    </button>
-  </div>
+  <a class="btn" href="{{ edit_url }}">{{ icon("edit", 17) }}Edit</a>
 </div>
 
-<div class="detail">
+{% if v.archived %}
+<div class="card archived-note">
+  {{ icon("archive", 22) }}
+  <p><b>This vehicle is archived.</b> It is hidden from the fleet and sends no reminders. Its records are kept.</p>
+  <form method="post" action="/vehicles/{{ v.registration_number }}/archive">
+    <input type="hidden" name="archived" value="0">
+    <button class="btn btn-primary" type="submit">{{ icon("restore", 17) }}Restore</button>
+  </form>
+</div>
+{% endif %}
 
-  <div class="card list">
-    <div class="card-head">
-      <h2>Documents</h2>
-      <span class="sub">Choose one to renew or snooze it</span>
-    </div>
-    {% for doc in v.documents %}
-    <button type="button" class="list-row docrow" aria-haspopup="dialog"
-            {{ cellattrs(doc, v.id, v.registration_number, v.nickname) }}>
-      <div class="docrow-head">
-        <span class="list-title">{{ doc.long_label }}</span>
-        <span>{{ badge(doc) }}</span>
+<div class="vlayout{{ ' is-archived' if v.archived }}">
+  <div class="vlayout-main">
+    <section class="card list" aria-labelledby="docs-title">
+      <div class="card-head"><h2 id="docs-title">Documents</h2></div>
+      {% for doc in v.documents %}
+      <div class="list-row docrow is-{{ doc.status }}">
+        <div class="docrow-head">
+          <div class="list-main">
+            <h3>{{ doc.long_label }}
+              <span class="badge badge-{{ 'mute' if v.archived else {'overdue': 'over', 'soon': 'soon', 'ok': 'ok'}.get(doc.status, 'mute') }}">{{ doc.status_text }}</span></h3>
+            <p class="list-sub num">
+              {%- if not doc.date %}Not tracked until it has an expiry date.
+              {%- else %}{{ 'Expired' if doc.days < 0 else 'Expires' }} {{ doc.long_date_text }}{% endif -%}
+            </p>
+          </div>
+          <div class="docrow-acts">
+            {% if doc.status == 'snoozed' and not v.archived %}
+            <form method="post" action="/vehicles/{{ v.id }}/unsnooze">
+              <input type="hidden" name="field" value="{{ doc.field }}">
+              <input type="hidden" name="back" value="{{ back }}">
+              <button class="btn" type="submit">Resume<span class="sr-only"> {{ doc.long_label }} reminders</span></button>
+            </form>
+            {% endif %}
+            <button class="btn{{ ' btn-primary' if doc.status in ('overdue', 'soon') and not v.archived }}" type="button" aria-haspopup="dialog"
+                    {{ cellattrs(doc, v.id, v.registration_number, v.nickname) }}>
+              <span>{% if doc.date %}Renew{% if doc.status != 'snoozed' and not v.archived %}<span class="wide-only"> or snooze</span>{% endif %}{% else %}Add date{% endif %}<span class="sr-only"> {{ doc.long_label }}</span></span></button>
+          </div>
+        </div>
+        {% if doc.date %}
+        {# Each step is a button so its date can be reached by hover, touch and
+           keyboard alike. detail.js makes the row one Tab stop. #}
+        <ol class="ladder" data-ladder aria-label="{{ doc.long_label }} reminders">
+          {% for step in doc.ladder %}
+          <li{% if step.due %} class="due"{% endif %}><button class="step {{ step.state }}" type="button">
+            <span class="step-mark">{% if step.state == 'sent' %}{{ icon("check", 14) }}{% elif step.state == 'missed' %}{{ icon("x", 12) }}{% endif %}</span>
+            <span class="step-label" aria-hidden="true">{{ 'Expiry' if step.offset == 0 else step.label }}</span>
+            <span class="step-tip"><b>{{ step.long_date_text }}</b><span class="sr-only">, </span><span>{{ step.when }}<span class="sr-only">, </span></span><span>{{ step.state_text }}</span></span>
+          </button></li>
+          {% endfor %}
+        </ol>
+        <p class="ladder-text num">{{ doc.reminder_text }}</p>
+        {% endif %}
       </div>
-      <div class="list-sub num">
-        {% if doc.date %}{{ doc.long_date_text }}{% else %}No date recorded{% endif %}
-        {%- if doc.status == 'snoozed' %} · reminders paused
-          {%- if doc.snooze_reason %}: “{{ doc.snooze_reason }}”{% endif %}
-        {%- elif doc.date %} · {{ doc.reminders_sent }} of {{ doc.reminders_total }} reminders sent{% endif %}
-      </div>
-      {% if doc.date %}
-      <div class="ladder" aria-hidden="true">
-        {% for step in doc.ladder %}
-        <span class="step{% if step.fired %} fired{% endif %}{% if step.is_next %} next{% endif %} {{ 'over' if doc.status == 'overdue' else doc.status }}"
-              title="{{ step.label }} · {{ step.date_text }}{% if step.fired %} · sent{% endif %}"></span>
-        {% if loop.index == 4 %}<span class="nowtick"></span>{% endif %}
-        {% endfor %}
-      </div>
-      {% endif %}
-    </button>
-    {% endfor %}
+      {% endfor %}
+    </section>
+    {# SLOT cost history: a .card for this vehicle goes here, under its documents. #}
   </div>
 
-  <div class="card">
-      <div class="card-head"><h2>Details</h2></div>
+  <section class="card vdetails" aria-labelledby="details-title">
+    <div class="card-head"><h2 id="details-title">Details</h2></div>
+    {% for group in v.groups %}
+    <div class="fieldgroup">
+      <h3>{{ group.title }}</h3>
+      {% if group.filled %}
       <dl class="fieldlist">
-        {% for f in v.fields %}
-        <div><dt>{{ f.label }}</dt><dd{% if f.empty %} class="muted"{% endif %}>{{ f.value }}</dd></div>
+        {% for f in group.filled %}
+        <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>
         {% endfor %}
       </dl>
-  </div>
+      {% endif %}
+      {% if group.missing %}
+      <div class="missing">
+        <dl>{% for f in group.missing %}<div><dt>{{ f.label }}</dt><dd class="sr-only">not recorded</dd></div>{% endfor %}</dl>
+        <a href="{{ edit_url }}#f-{{ group.missing[0].key }}">Add details<span class="sr-only"> to {{ group.title | lower }}</span></a>
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </section>
 
+  {# Below everything, away from Edit and Renew. #}
+  <section class="card list vmanage" aria-labelledby="manage-title">
+    <div class="card-head"><h2 id="manage-title">{{ 'Delete this vehicle' if v.archived else 'Archive or delete' }}</h2></div>
+    {% if not v.archived %}
+    <div class="list-row">
+      <p class="list-main list-sub">Archiving stops its reminders and hides it from the fleet. The records stay, and you can restore it.</p>
+      <form method="post" action="/vehicles/{{ v.registration_number }}/archive">
+        <input type="hidden" name="archived" value="1">
+        <button class="btn" type="submit">{{ icon("archive", 17) }}Archive</button>
+      </form>
+    </div>
+    {% endif %}
+    <div class="list-row">
+      <p class="list-main list-sub">Deleting removes the vehicle, its reminder history and its costs for good.</p>
+      <button class="btn btn-danger" type="button" data-action="open-delete" aria-haspopup="dialog"
+              data-reg="{{ v.registration_number }}" data-nickname="{{ v.nickname }}">
+        {{ icon("trash", 17) }}Delete
+      </button>
+    </div>
+  </section>
 </div>
-
 {% endblock %}
 
 {% block scripts %}
 {% include "_dialog.html" with context %}
 {% include "_delete_dialog.html" with context %}
+<script src="{{ url_for('static', path='detail.js') }}" defer></script>
 {% endblock %}

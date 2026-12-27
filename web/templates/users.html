@@ -2,145 +2,175 @@
 {% from "_icons.html" import icon %}
 {% block title %}People · PitStop{% endblock %}
 
+{# One change to one person. detail.js holds back a form that has data-confirm
+   and says what will happen first; without script it simply submits. #}
+{% macro change(action, name, value, label, who, style="", title="", text="", go="") -%}
+<form method="post" action="{{ action }}"
+      {%- if title %} data-confirm="{{ title }}" data-confirm-text="{{ text }}" data-confirm-go="{{ go or label }}"{% endif %}>
+  {% if name %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endif %}
+  <button class="btn {{ style }}" type="submit"{% if title %} aria-haspopup="dialog"{% endif %}>{{ label }}<span class="sr-only"> {{ who }}</span></button>
+</form>
+{%- endmacro %}
+
+{% macro makeadmin(u) -%}
+{{ change("/admin/users/" ~ u.subject ~ "/role", "role", "admin", "Make admin", u.name,
+          title="Make " ~ u.name ~ " an admin?",
+          text="Admins can approve people, change who has access and choose who gets reminder emails."
+               ~ ("" if u.approved else " It takes effect once you approve the account.")) }}
+{%- endmacro %}
+
+{% macro remove(u) -%}
+{{ change("/admin/users/" ~ u.subject ~ "/delete", "", "", "Remove", u.name, style="btn-ghost",
+          title="Remove " ~ u.name ~ "?", go="Remove account",
+          text="PitStop forgets this account. They can sign in again, but would wait for approval like anyone new.") }}
+{%- endmacro %}
+
+{% macro person(u) -%}
+<div class="list-main">
+  <span class="list-title">{{ u.name }}</span>
+  {% if u.subject == user.sub %}<span class="badge badge-mute">You</span>{% endif %}
+  {% if u.approved and u.role == 'admin' %}<span class="badge badge-accent">Admin</span>{% endif %}
+  {% if u.name != u.email %}<span class="list-sub person-line">{{ u.email }}</span>{% endif %}
+  <span class="list-sub person-line">
+    {%- if u.approved %}Last seen {{ u.last_seen_text }}{% else %}First signed in {{ u.created_text }}{% endif -%}
+  </span>
+</div>
+{%- endmacro %}
+
 {% block main %}
+{% set waiting = users | rejectattr("approved") | list %}
+{% set approved = users | selectattr("approved") | list %}
 <div class="pagehead">
   <div>
     <h1>People</h1>
-    <div class="sub">Who can sign in, and who gets the reminder emails</div>
+    <div class="sub">Who can see the fleet, and who gets the reminder emails.</div>
   </div>
 </div>
 
-<h2 class="sectionhead">
-  Reminder emails
-  <span class="sub">a week before each expiry, and again the day before</span>
-</h2>
+<div class="people">
+{% if dev %}
+<section aria-labelledby="accounts-t">
+  <h2 class="sectionhead" id="accounts-t">Accounts</h2>
+  <div class="card devnote">
+    {{ icon("info", 22) }}
+    <p><b>There are no accounts in dev mode.</b> Everyone who visits is already an administrator, so there is
+      nobody to approve. Set <code>AUTH_MODE</code> to <code>google</code> or <code>oidc</code> and people who
+      sign in will appear here.</p>
+  </div>
+</section>
+{% else %}
+{% if waiting %}
+<section aria-labelledby="waiting-t">
+  <h2 class="sectionhead" id="waiting-t">Awaiting approval
+    <span class="sub">Approving someone lets them see and edit every vehicle.</span></h2>
+  <div class="card list">
+    {% for u in waiting %}
+    <div class="list-row person">
+      {{ person(u) }}
+      <div class="person-acts">
+        {{ remove(u) }}
+        {{ makeadmin(u) }}
+        {{ change("/admin/users/" ~ u.subject ~ "/approve", "approved", "1", "Approve", u.name, style="btn-primary") }}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 
-<div class="card">
-  <div class="card-pad">
-    <form method="post" action="/admin/recipients" class="addrow">
+<section aria-labelledby="access-t">
+  <h2 class="sectionhead" id="access-t">Has access
+    <span class="sub">Members see and edit every vehicle. Admins also manage this page.</span></h2>
+  {% if approved %}
+  <div class="card list">
+    {% for u in approved %}
+    <div class="list-row person">
+      {{ person(u) }}
+      <div class="person-acts">
+        {% if u.subject != user.sub %}
+        {{ remove(u) }}
+        {{ change("/admin/users/" ~ u.subject ~ "/approve", "approved", "0", "Revoke", u.name, go="Revoke access",
+                  title="Revoke access for " ~ u.name ~ "?",
+                  text="They go back to the waiting room the next time they open a page. You can approve them again.") }}
+        {% endif %}
+        {% if u.role == 'admin' %}
+        {{ change("/admin/users/" ~ u.subject ~ "/role", "role", "member", "Make member", u.name,
+                  title="Make " ~ ("yourself" if u.subject == user.sub else u.name) ~ " a member?",
+                  text="You will lose this page straight away, and another admin would have to give it back." if u.subject == user.sub
+                       else "They still see and edit every vehicle, but can no longer open this page.") }}
+        {% else %}{{ makeadmin(u) }}{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="card empty"><h2>Nobody has been approved yet</h2></div>
+  {% endif %}
+</section>
+{% endif %}
+
+<section aria-labelledby="emails-t">
+  <h2 class="sectionhead" id="emails-t">Reminder emails
+    <span class="sub">Anyone can be added. They do not need a PitStop account.</span></h2>
+  <div class="card list">
+    {% if recipient_error %}
+    <p class="list-row" role="alert">{{ icon("warning", 20) }}{{ recipient_error }}</p>
+    {% endif %}
+    {% for r in recipients %}
+    <div class="list-row person">
+      <div class="list-main">
+        <span class="list-title">{{ r.name or r.email }}</span>
+        <span class="badge {{ 'badge-accent' if r.active else 'badge-mute' }}">{{ 'Receiving' if r.active else 'Paused' }}</span>
+        {% if r.name %}<span class="list-sub person-line">{{ r.email }}</span>{% endif %}
+        <span class="list-sub person-line">Added {{ r.added_text }}</span>
+      </div>
+      <div class="person-acts">
+        {{ change("/admin/recipients/" ~ r.id ~ "/delete", "", "", "Remove", r.name or r.email, style="btn-ghost",
+                  title="Stop emailing " ~ (r.name or r.email) ~ "?", go="Remove",
+                  text=r.email ~ " comes off the list. To stop the emails for a while, pause them instead.") }}
+        {{ change("/admin/recipients/" ~ r.id ~ "/active", "active", "0" if r.active else "1",
+                  "Pause" if r.active else "Resume", r.name or r.email) }}
+      </div>
+    </div>
+    {% else %}
+    {% if not recipient_error %}
+    <p class="list-row">
+      <span>Nobody is on the list yet.
+      {% if fallback_to %}Emails go to <b>{{ fallback_to | join(', ') }}</b> from <code>EMAIL_TO</code> until you add someone.
+      {% else %}No reminder emails will be sent.{% endif %}</span>
+    </p>
+    {% endif %}
+    {% endfor %}
+    <form method="post" action="/admin/recipients" class="list-row addperson">
       <div class="field">
         <label for="r-email">Email address</label>
-        <input class="input" type="email" id="r-email" name="email"
-               placeholder="name@example.com" autocomplete="off" required>
+        <input class="input" type="email" id="r-email" name="email" maxlength="254"
+               autocomplete="off" autocapitalize="none" spellcheck="false" required>
       </div>
       <div class="field">
         <label for="r-name">Name <span class="optional">(optional)</span></label>
-        <input class="input" type="text" id="r-name" name="name" placeholder="Priya">
+        <input class="input" type="text" id="r-name" name="name" maxlength="120" autocomplete="off">
       </div>
-      <button class="btn btn-primary" type="submit">Add</button>
+      <button class="btn{{ ' btn-primary' if not waiting }}" type="submit">{{ icon("plus", 17) }}Add</button>
     </form>
-    <div class="hint">
-      Anyone added here receives the digest. They do not need a PitStop account.
+  </div>
+</section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-t" aria-describedby="confirm-text">
+  <div class="dialog-head" data-sheet-handle>
+    <h2 id="confirm-t" tabindex="-1"></h2>
+    <button class="iconbtn dialog-close" type="button" data-action="close" aria-label="Close">{{ icon("x") }}</button>
+  </div>
+  <div class="dialog-body">
+    <p class="muted" id="confirm-text"></p>
+    <div class="dialog-actions">
+      <button class="btn" type="button" data-action="close">Cancel</button>
+      <button class="btn btn-primary" type="button" data-confirm-yes></button>
     </div>
   </div>
-
-  {% if recipient_error %}
-  <div class="empty">{{ recipient_error }}</div>
-  {% elif recipients %}
-  <div class="scroll-x">
-  <table class="table users">
-    <thead><tr><th>Recipient</th><th>Status</th><th>Added</th><th><span class="sr-only">Actions</span></th></tr></thead>
-    <tbody>
-      {% for r in recipients %}
-      <tr>
-        <td>
-          {% if r.name %}<span class="uname">{{ r.name }}</span>{% endif %}
-          <span class="uemail">{{ r.email }}</span>
-        </td>
-        <td>
-          {% if r.active %}<span class="badge badge-accent">Receiving</span>
-          {% else %}<span class="badge badge-mute">Paused</span>{% endif %}
-        </td>
-        <td class="muted">{{ r.added_text }}{% if r.added_by %} · {{ r.added_by }}{% endif %}</td>
-        <td>
-          <div class="uactions">
-            <form method="post" action="/admin/recipients/{{ r.id }}/active">
-              <input type="hidden" name="active" value="{{ '0' if r.active else '1' }}">
-              <button class="btn btn-sm" type="submit">{{ 'Pause' if r.active else 'Resume' }}</button>
-            </form>
-            <form method="post" action="/admin/recipients/{{ r.id }}/delete">
-              <button class="btn btn-ghost btn-sm" type="submit">Remove</button>
-            </form>
-          </div>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
-  {% else %}
-  <div class="empty">
-    <p>
-      Nobody is on the list yet.
-      {% if fallback_to %}
-        The digest currently falls back to
-        <b>{{ fallback_to | join(', ') }}</b> from <code>EMAIL_TO</code>.
-      {% else %}
-        No reminder emails will be sent.
-      {% endif %}
-    </p>
-  </div>
-  {% endif %}
-</div>
-
-<h2 class="sectionhead">
-  Sign-in accounts
-  <span class="sub">anyone can sign in; only approved accounts see fleet data</span>
-</h2>
-
-{% if dev %}
-<div class="card empty">
-  {{ icon("users", 28) }}
-  <h2>No real accounts</h2>
-  <p>Running in dev mode. Set <b>AUTH_MODE=google</b> to manage sign-ins here.</p>
-</div>
-{% elif users %}
-<div class="card scroll-x">
-  <table class="table users">
-    <thead>
-      <tr><th>Account</th><th>State</th><th>Role</th><th>First seen</th><th>Last seen</th><th><span class="sr-only">Actions</span></th></tr>
-    </thead>
-    <tbody>
-      {% for u in users %}
-      <tr>
-        <td>
-          <span class="uname">{{ u.name }}</span>
-          <span class="uemail">{{ u.email }}</span>
-        </td>
-        <td>
-          {% if u.approved %}<span class="badge badge-mute">Approved</span>
-          {% else %}<span class="badge badge-accent">Awaiting approval</span>{% endif %}
-        </td>
-        <td>{% if u.role == 'admin' %}Admin{% else %}<span class="muted">Member</span>{% endif %}</td>
-        <td class="muted">{{ u.created_text }}</td>
-        <td class="muted">{{ u.last_seen_text }}</td>
-        <td>
-          <div class="uactions">
-            <form method="post" action="/admin/users/{{ u.subject }}/approve">
-              <input type="hidden" name="approved" value="{{ '0' if u.approved else '1' }}">
-              <button class="btn btn-sm{{ '' if u.approved else ' btn-primary' }}" type="submit">
-                {{ 'Revoke' if u.approved else 'Approve' }}
-              </button>
-            </form>
-            <form method="post" action="/admin/users/{{ u.subject }}/role">
-              <input type="hidden" name="role" value="{{ 'member' if u.role == 'admin' else 'admin' }}">
-              <button class="btn btn-sm" type="submit">
-                {{ 'Make member' if u.role == 'admin' else 'Make admin' }}
-              </button>
-            </form>
-            {% if u.subject != user.sub %}
-            <form method="post" action="/admin/users/{{ u.subject }}/delete">
-              <button class="btn btn-ghost btn-sm" type="submit">Remove</button>
-            </form>
-            {% endif %}
-          </div>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-{% else %}
-<div class="card empty"><h2>Nobody has signed in yet</h2></div>
-{% endif %}
+</dialog>
+<script src="{{ url_for('static', path='detail.js') }}" defer></script>
 {% endblock %}

@@ -3,7 +3,9 @@
 import re
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch
+from urllib.parse import unquote_plus
 
+import psycopg2
 import pytest
 
 # The environment these need is set in tests/conftest.py, which pytest
@@ -11,9 +13,10 @@ import pytest
 from fastapi.responses import RedirectResponse  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+from web import pages  # noqa: E402
 from web.app import app  # noqa: E402
 
-TODAY = date.today()
+TODAY = pages.today()
 
 
 def _v(vid, nick, reg, owner, **dates):
@@ -56,7 +59,7 @@ SNOOZES = [{
 
 REMINDERS = [{
     "vehicle_id": 1, "expiry_field": "pucc_valid_until",
-    "expiry_date": TODAY + timedelta(days=5), "sent": 1,
+    "expiry_date": TODAY + timedelta(days=5), "sent": 1, "offsets": [-7],
     "last_sent": datetime.now(),
 }]
 
@@ -77,7 +80,8 @@ def db_rows():
          patch("web.app.db.get_reminder_offsets", return_value=LOG_ROWS), \
          patch("web.app.db.get_vehicle", side_effect=lambda reg, **k: next(
              (v for v in VEHICLES if v["registration_number"] == reg), None)), \
-         patch("web.app.db.get_last_sweep", return_value=SWEEP):
+         patch("web.app.db.get_last_sweep", return_value=SWEEP), \
+         patch("web.app.db.list_vehicle_costs", return_value=[]):
         yield
 
 
@@ -109,6 +113,9 @@ def test_every_page_redirects_to_sign_in_when_anonymous(client, path):
     ("/vehicles/1/unsnooze", {"field": "pucc_valid_until"}),
     ("/vehicles/KL04AS1371/archive", {"archived": "1"}),
     ("/vehicles/KL04AS1371/delete", {"confirm": "KL04AS1371"}),
+    ("/costs", {"vehicle_id": "1", "field": "pucc_valid_until", "amount": "150",
+                "paid_on": "2026-01-02"}),
+    ("/costs/1/delete", {}),
 ])
 def test_actions_reject_anonymous_writes(client, path, data):
     r = client.post(path, data=data, follow_redirects=False)
@@ -205,10 +212,10 @@ def test_dashboard_queues_documents_not_vehicles(signed_in):
     assert "reminders paused" in body
 
 
-def test_dashboard_tiles_count_the_fleet(signed_in):
+def test_dashboard_heading_answers_what_is_due(signed_in):
     body = signed_in.get("/").text
-    assert ">1<" in body and "overdue" in body
-    assert "due within 30 days" in body
+    assert "<h1>1 overdue, 1 due this week</h1>" in body
+    assert "2 of 3 vehicles" in body
 
 
 def test_matrix_renders_chips_and_plain_dates(signed_in):
@@ -254,7 +261,7 @@ def test_timeline_clamps_a_long_overdue_document_to_the_left_edge(signed_in):
          patch("web.app.db.get_reminder_counts", return_value=[]):
         body = signed_in.get("/timeline").text
     assert "KL09ZZ0001" in body
-    assert 'style="left:0.0%"' in body or 'style="left:0%"' in body
+    assert re.search(r'class="mark tone-over"\s+style="left:0\.0%', body)
 
 
 def test_vehicle_detail_shows_every_column_and_the_ladder(signed_in):
@@ -267,14 +274,48 @@ def test_vehicle_detail_shows_every_column_and_the_ladder(signed_in):
     assert 'class="step' in body
 
 
+def _row(body, label):
+    """One document's part of the vehicle page."""
+    return next(r for r in body.split('class="list-row docrow')[1:] if f">{label}\n" in r)
+
+
+def test_vehicle_page_reads_each_reminder_out_with_its_date(signed_in):
+    pucc = _row(signed_in.get("/vehicles/KL04AS1371").text, "Pollution (PUCC)")
+    steps = re.findall(r'class="step (\w+)"', pucc)
+    assert steps == ["sent", "next"] + ["upcoming"] * 7
+    first = re.sub(r"<[^>]+>", "", re.search(r'class="step-tip">(.*?)</button>', pucc, re.S)[1])
+    due = (TODAY - timedelta(days=2)).strftime("%d %b %Y")
+    assert first.strip() == f"{due}, 7 days before, Sent"
+
+
+def test_vehicle_page_states_an_expiry_date_once(signed_in):
+    pucc = _row(signed_in.get("/vehicles/KL04AS1371").text, "Pollution (PUCC)")
+    shown = re.sub(r"<[^>]+>", "", pucc.split("<ol")[0])
+    assert shown.count(str((TODAY + timedelta(days=5)).year)) == 1
+
+
+def test_missing_details_lead_to_the_field_that_adds_them(signed_in):
+    body = signed_in.get("/vehicles/KL04AS1371").text
+    link = re.search(r'href="(/vehicles/KL04AS1371/edit)#(f-permit_type)"', body)
+    assert f'id="{link[2]}"' in signed_in.get(link[1]).text
+
+
+def test_an_archived_vehicle_offers_restore_and_expects_no_reminders(signed_in):
+    with patch("web.app.db.get_vehicle", return_value=dict(VEHICLES[0], status="ARCHIVED")):
+        body = signed_in.get("/vehicles/KL04AS1371").text
+    assert "Restore" in body and 'name="archived" value="0"' in body
+    assert 'name="archived" value="1"' not in body
+    assert 'class="step next"' not in body
+
+
+def test_a_paused_document_can_be_resumed_in_one_press(signed_in):
+    body = signed_in.get("/vehicles/KL08BR1104").text
+    form = re.search(r'action="/vehicles/5/unsnooze">(.*?)</form>', body, re.S)[1]
+    assert 'value="mv_tax_valid_until"' in form and "Resume" in form
+
+
 def test_vehicle_detail_404s_for_an_unknown_registration(signed_in):
     assert signed_in.get("/vehicles/NOPE").status_code == 404
-
-
-def test_costs_is_an_honest_stub(signed_in):
-    body = signed_in.get("/costs").text
-    assert "Not built yet" in body
-    assert "KL04AS1371" not in body
 
 
 def test_healthz_needs_no_session_and_names_only_variables(client):
@@ -391,7 +432,7 @@ def test_snooze_windows(signed_in, duration, expected_days):
                        follow_redirects=False)
     vehicle_id, field, until, reason, actor = snooze.call_args.args
     assert (vehicle_id, field, reason) == (5, "mv_tax_valid_until", "being sold")
-    assert until == date.today() + timedelta(days=expected_days)
+    assert until == TODAY + timedelta(days=expected_days)
     assert actor == "web:thomas"   # same platform:id shape the bots write
 
 
@@ -482,6 +523,27 @@ def test_admin_sees_the_user_list_with_pending_first(as_admin):
     assert 'class="navcount">1<' in body    # the nav badge
     # A bare "1" says nothing out loud, in the sidebar or in the phone's tabs.
     assert body.count("waiting for approval</span>") == 2
+
+
+def test_people_waiting_come_first_and_every_other_change_explains_itself(as_admin):
+    now = datetime.now()
+    base = {"approved_by": None, "created_at": now, "last_seen_at": now}
+    rows = [dict(ADMIN_ROW, **base),
+            dict(base, subject="g-m", email="m@example.com", name="Mem", role="member",
+                 approved_at=now),
+            dict(base, subject="g-new", email="new@example.com", name="New", role="member",
+                 approved_at=None)]
+    with patch("web.app.db.list_web_users", return_value=rows), \
+         patch("web.app.db.count_pending_web_users", return_value=1), \
+         patch("web.app.db.list_notification_recipients", return_value=[]):
+        body = as_admin.get("/admin/users").text
+    assert body.index("new@example.com") < body.index("m@example.com")
+    forms = dict(re.findall(r'<form method="post" action="/admin/users/([^"]+)"(.*?)>', body))
+    assert "data-confirm" not in forms.pop("g-new/approve")
+    assert {"g-m/approve", "g-m/role", "g-m/delete", "g-new/delete"} <= set(forms)
+    assert all("data-confirm-text" in attributes for attributes in forms.values())
+    # The server refuses these for your own account, so they are not offered.
+    assert "g-admin/delete" not in forms and "g-admin/approve" not in forms
 
 
 def test_approving_an_account(as_admin):
@@ -596,6 +658,20 @@ def test_add_form_redisplays_errors_without_losing_input(signed_in):
     create.assert_not_called()
     assert "A registration number is required." in r.text
     assert 'value="Jeep"' in r.text                 # what was typed survives
+
+
+def test_every_kind_of_field_is_tied_to_its_error(signed_in):
+    bad = dict(NEW, registration_number="", pucc_valid_until="2020-01-01",
+               fuel_type="x" * 121, owner_name="y" * 121)
+    body = signed_in.post("/vehicles/new", data=bad).text
+    summary = body[body.index('id="form-errors"'):body.index("<form class=")]
+    for name in ("registration_number", "pucc_valid_until", "fuel_type", "owner_name"):
+        field = re.search(rf'<input[^>]*id="f-{name}"[^>]*>', body)[0]
+        assert 'aria-invalid="true"' in field
+        described = re.search(r'aria-describedby="([^"]+)"', field)[1].split()
+        assert f"e-{name}" in described
+        assert all(f'id="{i}"' in body for i in described)
+        assert f'href="#f-{name}"' in summary
 
 
 def test_add_survives_a_unique_violation_that_beat_the_check(signed_in):
@@ -980,3 +1056,42 @@ def test_the_dashboard_says_when_the_last_sweep_failed(signed_in):
 def test_the_dashboard_stays_quiet_otherwise(signed_in, run):
     body = _dashboard_with_run(signed_in, run)
     assert "Reminders have stopped" not in body and "sweep failed" not in body
+
+
+# ── things that are no longer there ──────────────────────────────────────
+
+
+@pytest.mark.parametrize("path", ["/nope", "/vehicles/XX00ZZ0000"])
+def test_a_person_gets_a_page_for_a_missing_address(signed_in, path):
+    with patch("web.app.db.get_vehicle", return_value=None):
+        html = signed_in.get(path, headers={"accept": "text/html"})
+        other = signed_in.get(path)
+    assert html.status_code == other.status_code == 404
+    assert "<h1>Page not found</h1>" in html.text and "/fleet" in html.text
+    assert "detail" in other.json()
+
+
+def _refused(answer, words):
+    assert answer.status_code == 303
+    assert words in unquote_plus(answer.headers["location"])
+
+
+def test_snoozing_a_deleted_vehicle_says_so(signed_in):
+    gone = psycopg2.errors.ForeignKeyViolation("no such vehicle")
+    with patch("web.app.db.snooze_reminder", side_effect=gone):
+        _refused(signed_in.post("/vehicles/999/snooze", data={"field": "pucc_valid_until"},
+                                follow_redirects=False), "no longer there")
+
+
+def test_an_absurd_snooze_is_refused(signed_in):
+    with patch("web.app.db.snooze_reminder") as write:
+        _refused(signed_in.post("/vehicles/1/snooze", follow_redirects=False, data={
+            "field": "pucc_valid_until", "duration": "99999999999"}), "too many days")
+    assert not write.called
+
+
+def test_renewing_to_the_end_of_the_calendar_is_refused(signed_in):
+    with patch("web.app.db.update_vehicle_field") as write:
+        _refused(signed_in.post("/vehicles/XX00AA1001/renew", follow_redirects=False, data={
+            "field": "mv_tax_valid_until", "new_date": "9999-12-31"}), "not a valid date")
+    assert not write.called

@@ -280,3 +280,13 @@ def test_the_manual_trigger_rehearses_by_default():
     # No fallback value: one would turn the scheduled run into a rehearsal.
     assert steps["Run reminder sweep"]["env"]["SWEEP_DRY_RUN"] == "${{ inputs.dry_run }}"
     assert steps["Report failure to Discord"]["if"] == "failure() && !inputs.dry_run"
+
+
+@patch("cron.reminder_sweep.db.reminder_already_sent", return_value=False)
+@patch("cron.reminder_sweep.db.is_snoozed", return_value=False)
+def test_a_date_at_the_end_of_the_calendar_does_not_stop_the_sweep(_snoozed, _sent):
+    from cron.reminder_sweep import due_reminders
+    today = date(2026, 12, 27)
+    vehicles = [{"id": 1, "mv_tax_valid_until": date.max},
+                {"id": 2, "insurance_valid_until": today + timedelta(days=7)}]
+    assert [(d["vehicle"]["id"], d["offset"]) for d in due_reminders(vehicles, today)] == [(2, -7)]
