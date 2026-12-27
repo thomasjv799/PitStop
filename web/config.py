@@ -37,6 +37,8 @@ LONG_LABELS = {f: long for f, _, long in DOCUMENTS}
 
 # The cron sweep's escalating schedule, in cron/reminder_sweep.py order.
 REMINDER_OFFSETS = (-7, -3, -1, 0, 1, 3, 7, 15, 30)
+# How late the sweep will still send one, after a run that did not happen.
+REMINDER_CATCH_UP_DAYS = 2
 
 # Snooze windows offered in the UI. "forever" stores NULL in
 # reminder_snooze.snoozed_until, which the schema reads as a permanent ignore.

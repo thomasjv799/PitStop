@@ -267,6 +267,46 @@ def test_vehicle_detail_shows_every_column_and_the_ladder(signed_in):
     assert 'class="step' in body
 
 
+def _row(body, label):
+    """One document's part of the vehicle page."""
+    return next(r for r in body.split('class="list-row docrow')[1:] if f">{label}\n" in r)
+
+
+def test_vehicle_page_reads_each_reminder_out_with_its_date(signed_in):
+    pucc = _row(signed_in.get("/vehicles/KL04AS1371").text, "Pollution (PUCC)")
+    steps = re.findall(r'class="step (\w+)"', pucc)
+    assert steps == ["sent", "next"] + ["upcoming"] * 7
+    first = re.sub(r"<[^>]+>", "", re.search(r'class="step-tip">(.*?)</button>', pucc, re.S)[1])
+    due = (TODAY - timedelta(days=2)).strftime("%d %b %Y")
+    assert first.strip() == f"{due}, 7 days before, Sent"
+
+
+def test_vehicle_page_states_an_expiry_date_once(signed_in):
+    pucc = _row(signed_in.get("/vehicles/KL04AS1371").text, "Pollution (PUCC)")
+    shown = re.sub(r"<[^>]+>", "", pucc.split("<ol")[0])
+    assert shown.count(str((TODAY + timedelta(days=5)).year)) == 1
+
+
+def test_missing_details_lead_to_the_field_that_adds_them(signed_in):
+    body = signed_in.get("/vehicles/KL04AS1371").text
+    link = re.search(r'href="(/vehicles/KL04AS1371/edit)#(f-permit_type)"', body)
+    assert f'id="{link[2]}"' in signed_in.get(link[1]).text
+
+
+def test_an_archived_vehicle_offers_restore_and_expects_no_reminders(signed_in):
+    with patch("web.app.db.get_vehicle", return_value=dict(VEHICLES[0], status="ARCHIVED")):
+        body = signed_in.get("/vehicles/KL04AS1371").text
+    assert "Restore" in body and 'name="archived" value="0"' in body
+    assert 'name="archived" value="1"' not in body
+    assert 'class="step next"' not in body
+
+
+def test_a_paused_document_can_be_resumed_in_one_press(signed_in):
+    body = signed_in.get("/vehicles/KL08BR1104").text
+    form = re.search(r'action="/vehicles/5/unsnooze">(.*?)</form>', body, re.S)[1]
+    assert 'value="mv_tax_valid_until"' in form and "Resume" in form
+
+
 def test_vehicle_detail_404s_for_an_unknown_registration(signed_in):
     assert signed_in.get("/vehicles/NOPE").status_code == 404
 
@@ -484,6 +524,27 @@ def test_admin_sees_the_user_list_with_pending_first(as_admin):
     assert body.count("waiting for approval</span>") == 2
 
 
+def test_people_waiting_come_first_and_every_other_change_explains_itself(as_admin):
+    now = datetime.now()
+    base = {"approved_by": None, "created_at": now, "last_seen_at": now}
+    rows = [dict(ADMIN_ROW, **base),
+            dict(base, subject="g-m", email="m@example.com", name="Mem", role="member",
+                 approved_at=now),
+            dict(base, subject="g-new", email="new@example.com", name="New", role="member",
+                 approved_at=None)]
+    with patch("web.app.db.list_web_users", return_value=rows), \
+         patch("web.app.db.count_pending_web_users", return_value=1), \
+         patch("web.app.db.list_notification_recipients", return_value=[]):
+        body = as_admin.get("/admin/users").text
+    assert body.index("new@example.com") < body.index("m@example.com")
+    forms = dict(re.findall(r'<form method="post" action="/admin/users/([^"]+)"(.*?)>', body))
+    assert "data-confirm" not in forms.pop("g-new/approve")
+    assert {"g-m/approve", "g-m/role", "g-m/delete", "g-new/delete"} <= set(forms)
+    assert all("data-confirm-text" in attributes for attributes in forms.values())
+    # The server refuses these for your own account, so they are not offered.
+    assert "g-admin/delete" not in forms and "g-admin/approve" not in forms
+
+
 def test_approving_an_account(as_admin):
     with patch("web.app.db.set_web_user_approved", return_value=True) as approve, \
          patch("web.app.db.count_web_admins", return_value=1):
@@ -596,6 +657,20 @@ def test_add_form_redisplays_errors_without_losing_input(signed_in):
     create.assert_not_called()
     assert "A registration number is required." in r.text
     assert 'value="Jeep"' in r.text                 # what was typed survives
+
+
+def test_every_kind_of_field_is_tied_to_its_error(signed_in):
+    bad = dict(NEW, registration_number="", pucc_valid_until="2020-01-01",
+               fuel_type="x" * 121, owner_name="y" * 121)
+    body = signed_in.post("/vehicles/new", data=bad).text
+    summary = body[body.index('id="form-errors"'):body.index("<form class=")]
+    for name in ("registration_number", "pucc_valid_until", "fuel_type", "owner_name"):
+        field = re.search(rf'<input[^>]*id="f-{name}"[^>]*>', body)[0]
+        assert 'aria-invalid="true"' in field
+        described = re.search(r'aria-describedby="([^"]+)"', field)[1].split()
+        assert f"e-{name}" in described
+        assert all(f'id="{i}"' in body for i in described)
+        assert f'href="#f-{name}"' in summary
 
 
 def test_add_survives_a_unique_violation_that_beat_the_check(signed_in):
