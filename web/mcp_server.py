@@ -51,7 +51,7 @@ _limiters: "WeakKeyDictionary[Any, anyio.CapacityLimiter]" = WeakKeyDictionary()
 INSTRUCTIONS = (
     "PitStop tracks when the documents of a small fleet of vehicles in India expire: insurance, "
     "pollution (PUCC), fitness/RC, MV tax and permit. Dates are YYYY-MM-DD in Indian time and "
-    "money is in rupees. Vehicles are named by registration, such as KL04AS1371. Before changing "
+    "money is in rupees. Vehicles are named by registration, such as XX00AB2002. Before changing "
     "anything, say which vehicle and document and what the new value will be."
 )
 
@@ -136,7 +136,7 @@ def _date(raw: str) -> date:
 
 
 Registration = Annotated[
-    str, Field(description="Registration mark, such as KL04AS1371. Spaces do not matter.")]
+    str, Field(description="Registration mark, such as XX00AB2002. Spaces do not matter.")]
 Rupees = Annotated[float, Field(description="Amount in rupees, with at most two decimal places")]
 
 
