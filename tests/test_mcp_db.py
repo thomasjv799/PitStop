@@ -183,6 +183,35 @@ def test_claude_can_disconnect_itself(person):
     assert rpc(keys, "tools/list").status_code == 401
 
 
+def test_an_app_that_registered_goes_all_the_way(person, execute):  # noqa: F811
+    """With a secret, so its refresh key stays the same, as Google asks."""
+    back = "https://a.example/cb?x=1"
+    made = person.post("/oauth/register", json={
+        "client_name": "Gem", "redirect_uris": [back],
+        "token_endpoint_auth_method": "client_secret_post"}).json()
+    who = {"client_id": made["client_id"], "client_secret": made["client_secret"]}
+    held = ticket(person, client_id=made["client_id"], redirect_uri=back)
+    r = person.post("/oauth/authorize", data={"ticket": held, "decision": "allow"})
+    assert r.headers["location"].startswith(back + "&code=")
+    form = {"grant_type": "authorization_code", "code": answer(r)["code"],
+            "redirect_uri": back, "code_verifier": VERIFIER}
+    assert token(person, **form, client_id=made["client_id"]).json() == {"error": "invalid_client"}
+    keys = token(person, **form, **who).json()
+    assert rpc(keys, "tools/list").status_code == 200
+
+    again = {"grant_type": "refresh_token", "refresh_token": keys["refresh_token"]}
+    execute("UPDATE mcp_keys SET expires_at = now() + interval '1 day' WHERE kind = 'refresh'")
+    for _ in range(3):
+        fresh = token(person, **again, **who).json()
+        assert fresh["refresh_token"] == keys["refresh_token"]
+        assert rpc(fresh, "tools/list").status_code == 200
+    assert execute("SELECT expires_at > now() + interval '50 days' FROM mcp_keys "
+                   "WHERE kind = 'refresh'") == [(True,)]
+    assert renew(person, keys["refresh_token"]).json() == {"error": "invalid_grant"}   # not Claude's
+    page = person.get("/connections").text
+    assert "“Gem”</h2>" in page and "Answers go to a.example" in page
+
+
 def test_no_key_is_stored_in_the_clear(person, execute):  # noqa: F811
     keys = connect(person)
     stored = str(execute("SELECT * FROM mcp_keys")) + str(execute("SELECT * FROM mcp_connections"))

@@ -5,19 +5,20 @@ ordinary sign-in and approval gate (web/auth.py); this adds the question "may
 this assistant see your fleet?" and the tokens that follow from a yes.
 Written against the MCP authorization spec of 2026-07-28 (docs/mcp.md).
 
-A client's id is the https address of a document describing it. The spec has
-the server fetch that document. We accept two clients and keep their details
-here instead, so nobody can make this server fetch an address of their
-choosing, and nobody else's app can put up our consent page.
+Any MCP client may ask. Which one it is, and how far to believe it, is in
+web/oauth_clients.py. What protects the fleet is the person on the consent
+page, an approved account, and changes being off until ticked.
 """
 
 import base64
+import binascii
 import hashlib
+import json
 import logging
 import re
 import time
 from typing import Any, Optional
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit
 from uuid import UUID
 
 import psycopg2
@@ -25,10 +26,11 @@ from fastapi import APIRouter, Depends, Form, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from itsdangerous import BadSignature, URLSafeTimedSerializer
+from starlette.datastructures import Headers, MutableHeaders
 
 from db import client as db
 from db import connections
-from web import auth, service
+from web import auth, oauth_clients, service
 from web.config import settings
 from web.pages import INDIA, origin, page, templates
 from web.pages import back as go_back
@@ -40,17 +42,6 @@ router = APIRouter(include_in_schema=False)
 READ, WRITE = "fleet:read", "fleet:write"
 SCOPES = f"{READ} {WRITE}"
 
-# Where the hosted Claude apps are sent back to. Anthropic says the second
-# address may replace the first.
-_CLAUDE = re.compile(r"https://claude\.(ai|com)/api/mcp/auth_callback")
-# Claude Code listens on this computer, on whatever port is free (RFC 8252).
-_LOOPBACK = re.compile(r"http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?/callback")
-
-CLIENTS = {
-    "https://claude.ai/oauth/mcp-oauth-client-metadata": ("Claude", _CLAUDE),
-    "https://claude.ai/oauth/claude-code-client-metadata": ("Claude Code", _LOOPBACK),
-}
-
 _CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43}")
 _VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")
 _PARAMS = ("response_type", "client_id", "redirect_uri", "code_challenge",
@@ -59,8 +50,9 @@ _PARAMS = ("response_type", "client_id", "redirect_uri", "code_challenge",
 # In the session while somebody signs in half way through connecting.
 FLOW_KEY = "connecting"
 _FLOW_LIFE = 15 * 60
-# The session is a cookie, and a browser drops one over 4 KB.
-_FLOW_MAX = 1500
+# As JSON. The session is a cookie, which makes this a third longer, and a
+# browser drops one over 4 KB, the sign-in under way with it.
+_FLOW_MAX = 1700
 _CONSENT_LIFE = 10 * 60
 _BODY_MAX = 8 * 1024
 
@@ -74,10 +66,6 @@ def enabled() -> bool:
 
 def resource(request: Request) -> str:
     return f"{origin(request)}/mcp"
-
-
-def client_name(client_id: str) -> str:
-    return CLIENTS.get(client_id, ("Unknown app", None))[0]
 
 
 # ── discovery ────────────────────────────────────────────────────────────
@@ -111,16 +99,54 @@ def server_metadata(request: Request):
         "authorization_endpoint": f"{base}/oauth/authorize",
         "token_endpoint": f"{base}/oauth/token",
         "revocation_endpoint": f"{base}/oauth/revoke",
+        "registration_endpoint": f"{base}/oauth/register",
         "scopes_supported": [READ, WRITE],
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
-        "token_endpoint_auth_methods_supported": ["none"],
-        "revocation_endpoint_auth_methods_supported": ["none"],
+        "token_endpoint_auth_methods_supported": list(oauth_clients.METHODS),
+        "revocation_endpoint_auth_methods_supported": list(oauth_clients.METHODS),
         "client_id_metadata_document_supported": True,
         "authorization_response_iss_parameter_supported": True,
     }
+
+
+class OpenToPages:
+    """Lets an app that runs inside a web page call these addresses (CORS).
+
+    Any page, because none of them looks at a cookie: what a page can do here
+    it could do from anywhere. The consent page is not among them."""
+
+    PATHS = ("/mcp", "/oauth/token", "/oauth/register", "/oauth/revoke",
+             "/.well-known/oauth-")
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith(self.PATHS):
+            await self.app(scope, receive, send)
+            return
+        asked = Headers(scope=scope)
+        if scope["method"] == "OPTIONS" and "access-control-request-method" in asked:
+            await Response(status_code=204, headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, POST, DELETE",
+                "Access-Control-Allow-Headers":
+                    "Authorization, Content-Type, Accept, Last-Event-ID, Mcp-Session-Id, "
+                    "Mcp-Protocol-Version, Mcp-Method, Mcp-Name",
+                "Access-Control-Max-Age": "3600"})(scope, receive, send)
+            return
+
+        async def answer(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["Access-Control-Allow-Origin"] = "*"
+                headers["Access-Control-Expose-Headers"] = "WWW-Authenticate, Mcp-Session-Id"
+            await send(message)
+
+        await self.app(scope, receive, answer)
 
 
 # ── asking ───────────────────────────────────────────────────────────────
@@ -151,9 +177,9 @@ def _return(request: Request, asked: dict[str, str], **answer) -> RedirectRespon
     answer["iss"] = origin(request)
     if asked.get("state"):
         answer["state"] = asked["state"]
-    # Every address in CLIENTS is without a query of its own.
+    to = asked["redirect_uri"]
     return RedirectResponse(
-        f"{asked['redirect_uri']}?{urlencode(answer)}", status.HTTP_303_SEE_OTHER,
+        f"{to}{'&' if '?' in to else '?'}{urlencode(answer)}", status.HTTP_303_SEE_OTHER,
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
@@ -174,51 +200,61 @@ def _wants_write(asked: dict[str, str]) -> bool:
     return not asked.get("scope") or WRITE in asked["scope"].split()
 
 
-def _destination(redirect_uri: str) -> tuple[str, bool]:
-    """Where the answer goes, in words, and whether that is this computer."""
-    parts = urlsplit(redirect_uri)
-    return parts.netloc, bool(_LOOPBACK.fullmatch(redirect_uri))
-
-
 @router.get("/oauth/authorize", response_class=HTMLResponse)
 def authorize(request: Request):
     if not enabled():
         return _not_here()
     query = request.query_params
-    asked = {k: query[k] for k in _PARAMS if k in query}
+    # One with no value counts as left out (RFC 6749, 3.1).
+    asked = {k: query[k] for k in _PARAMS if query.get(k)}
 
-    # Until both of these check out, nothing is sent anywhere.
-    known = CLIENTS.get(asked.get("client_id", ""))
-    if not known:
-        return _stop(request, "PitStop only connects to Claude and Claude Code. "
-                              "The app that sent you here is not one of them.")
-    if (any(len(query.getlist(k)) > 1 for k in _PARAMS)
-            or not known[1].fullmatch(asked.get("redirect_uri", ""))):
-        return _stop(request, "This request did not come from Claude in a form PitStop "
-                              "recognises, so it was stopped.")
-    problem = _problem(request, asked)
-    if problem:
-        return _return(request, asked, **problem)
+    client_id = asked.get("client_id", "")
+    known = oauth_clients.KNOWN.get(client_id)
 
+    if (any(len(set(query.getlist(k))) > 1 for k in _PARAMS)
+            or not oauth_clients.looks_real(client_id)):
+        return _stop(request, "PitStop does not recognise the app that sent you here. If you "
+                              "connected it before, remove PitStop from it and add it again.")
     if not auth.current_user(request):
-        if len(urlencode(asked)) <= _FLOW_MAX:
+        if len(json.dumps(asked)) <= _FLOW_MAX:
             request.session[FLOW_KEY] = {"asked": asked, "at": int(time.time())}
-            notice = f"Sign in to connect {known[0]}."
+            notice = f"Sign in to connect {known or 'an app'}."
         else:
             request.session.pop(FLOW_KEY, None)     # an earlier one, for another app
-            notice = f"Sign in, then go back to {known[0]} and connect again."
+            notice = f"Sign in, then go back to {known or 'the app'} and connect again."
         return go_back("/login", notice=notice)
     user = auth.require_approved(request)
 
-    host, local = _destination(asked["redirect_uri"])
+    # Until this checks out, nothing is sent anywhere.
+    try:
+        client = oauth_clients.find(client_id, asked.get("redirect_uri", ""))
+    except oauth_clients.Refused as exc:
+        return _stop(request, str(exc))
+    problem = _problem(request, asked)
+    if problem:
+        # Sending people on without a click, to wherever a stranger's app
+        # says, would lend our address to anybody's link.
+        return _return(request, asked, **problem) if client.known else _stop(
+            request, f"The app asked in a way PitStop does not support ({problem['error']}).")
+
     return _screen(
-        request, client=known[0], host=host, local=local, user=user,
+        request, client=client, host=urlsplit(asked["redirect_uri"]).netloc, user=user,
+        local=not asked["redirect_uri"].startswith("https://"),
         offer_write=_wants_write(asked),
         # Ties the answer to this question and this person, so a form on
         # another site cannot say yes for them.
         ticket=_serializer().dumps({"asked": asked, "sub": user["sub"],
                                     "mode": settings.auth_mode}),
     )
+
+
+def tidy(session: dict[str, Any]) -> None:
+    """Make room before a sign-in: drop a connection given up on, and all but
+    the last of the sign-ins that were never finished."""
+    if not resume(session):
+        session.pop(FLOW_KEY, None)
+    for key in [k for k in session if k.startswith("_state_")][:-1]:
+        session.pop(key)
 
 
 def resume(session: dict[str, Any]) -> Optional[str]:
@@ -242,7 +278,7 @@ def decide(
     except BadSignature:
         claims = {}
     if claims.get("sub") != user["sub"] or claims.get("mode") != settings.auth_mode:
-        return _stop(request, "That page was open for too long. Go back to Claude and connect again.")
+        return _stop(request, "That page was open for too long. Go back to the app and connect again.")
     asked = claims["asked"]
     if decision != "allow":
         return _return(request, asked, error="access_denied")
@@ -257,7 +293,9 @@ def decide(
                               "see how on the Connections page.", 503)
     if not code:
         return _stop(request, "Your access to PitStop has been removed.", 403)
-    logger.info("%s allowed %s (%s)", auth.actor(user), client_name(asked["client_id"]),
+    # Not the name an app gives itself, which could say anything.
+    logger.info("%s allowed %s (%s)", auth.actor(user),
+                oauth_clients.KNOWN.get(asked["client_id"], "another app"),
                 SCOPES if can_write else READ)
     return _return(request, asked, code=code)
 
@@ -270,13 +308,14 @@ def _json(body: dict[str, Any], status_code: int = 200) -> JSONResponse:
 
 
 def _refuse(error: str, status_code: int = 400) -> JSONResponse:
-    return _json({"error": error}, status_code)
+    response = _json({"error": error}, status_code)
+    if status_code == 401:
+        response.headers["WWW-Authenticate"] = 'Basic realm="PitStop"'
+    return response
 
 
-async def _form(request: Request) -> Optional[dict[str, str]]:
-    """The fields of a token request, or None when it is not a sound one."""
-    kind = request.headers.get("content-type", "").partition(";")[0].strip().lower()
-    if kind != "application/x-www-form-urlencoded":
+async def _body(request: Request, kind: str) -> Optional[str]:
+    if request.headers.get("content-type", "").partition(";")[0].strip().lower() != kind:
         return None
     body = b""
     async for chunk in request.stream():
@@ -284,23 +323,50 @@ async def _form(request: Request) -> Optional[dict[str, str]]:
         if len(body) > _BODY_MAX:
             return None
     try:
-        items = parse_qsl(body.decode(), keep_blank_values=True, max_num_fields=20)
+        return body.decode()
     except ValueError:
         return None
-    fields = dict(items)
-    return fields if len(fields) == len(items) else None
+
+
+async def _form(request: Request) -> Optional[dict[str, str]]:
+    """The fields of a token request, or None when it is not a sound one."""
+    body = await _body(request, "application/x-www-form-urlencoded")
+    if body is None:
+        return None
+    try:
+        # A set: some clients say the same `resource` twice.
+        items = set(parse_qsl(body, keep_blank_values=True, max_num_fields=20))
+    except ValueError:
+        return None
+    fields = {k: v for k, v in items if v}
+    if len(fields) != len([v for _, v in items if v]):
+        return None
+
+    kind, _, value = request.headers.get("authorization", "").partition(" ")
+    if kind.lower() == "basic":
+        try:
+            name, _, secret = base64.b64decode(value, validate=True).decode().partition(":")
+        except (binascii.Error, ValueError):
+            return None
+        name, secret = unquote_plus(name), unquote_plus(secret)
+        if fields.get("client_secret") or fields.get("client_id", name) != name:
+            return None
+        fields |= {"client_id": name, "client_secret": secret}
+    return fields
 
 
 def _tokens(request: Request, form: dict[str, str]) -> JSONResponse:
     client_id = form.get("client_id", "")
-    if client_id not in CLIENTS:
+    if not oauth_clients.proves(client_id, form.get("client_secret", "")):
         return _refuse("invalid_client", 401)
     if form.get("resource", resource(request)) != resource(request):
         return _refuse("invalid_target")
 
     grant, pair = form.get("grant_type"), None
     if grant == "refresh_token":
-        pair = connections.refresh(form.get("refresh_token", ""), settings.auth_mode, client_id)
+        pair = connections.refresh(
+            form.get("refresh_token", ""), settings.auth_mode, client_id,
+            rotate=not oauth_clients.is_confidential(client_id))
     elif grant != "authorization_code":
         return _refuse("unsupported_grant_type")
     elif _VERIFIER.fullmatch(form.get("code_verifier", "")):
@@ -315,7 +381,9 @@ def _tokens(request: Request, form: dict[str, str]) -> JSONResponse:
         "access_token": pair["access"],
         "token_type": "Bearer",
         "expires_in": int(connections.ACCESS_LIFE.total_seconds()),
-        "refresh_token": pair["refresh"],
+        # The same one again, for an app that keeps its own: some forget it
+        # when an answer leaves it out.
+        "refresh_token": pair["refresh"] or form["refresh_token"],
         "scope": SCOPES if pair["can_write"] else READ,
     })
 
@@ -340,7 +408,7 @@ async def token(request: Request):
 
 
 def _revoke(_request: Request, form: dict[str, str]) -> Response:
-    if form.get("client_id") not in CLIENTS:
+    if not oauth_clients.proves(form.get("client_id", ""), form.get("client_secret", "")):
         return _refuse("invalid_client", 401)
     if form.get("token"):
         connections.revoke(form["token"], form["client_id"])
@@ -353,7 +421,40 @@ async def revoke(request: Request):
     return await _answer(request, _revoke)
 
 
+@router.post("/oauth/register")
+async def register(request: Request):
+    """For an app without a document of its own (RFC 7591)."""
+    if not enabled():
+        return _not_here()
+    body = await _body(request, "application/json")
+    try:
+        return _json(oauth_clients.register(json.loads(body or "null")), 201)
+    except oauth_clients.Refused as exc:
+        return _refuse(str(exc))
+    except (ValueError, RecursionError):
+        return _refuse("invalid_client_metadata")
+
+
 # ── the Connections page ─────────────────────────────────────────────────
+
+
+def _guides(address: str) -> list[tuple[str, str, str]]:
+    """How to add it to the assistants people ask about: name, steps, command."""
+    return [
+        ("Claude", "Settings, then Connectors. Add a custom connector and paste the address.", ""),
+        ("ChatGPT", "On the web, open chatgpt.com/plugins, press the plus, choose Add custom MCP "
+                    "server and paste the address. OpenAI decides which plans have this.", ""),
+        ("Gemini", "On the web, Settings, Connected Apps, then Custom apps. Google only offers "
+                   "this in some countries. Gemini CLI works everywhere: run this, then type "
+                   "/mcp auth pitstop.", f"gemini mcp add --transport http pitstop {address}"),
+        ("Claude Code", "Run this, then type /mcp and sign in.",
+         f"claude mcp add --transport http pitstop {address}"),
+        ("Codex", "Run this. It opens the sign-in by itself, or run codex mcp login pitstop.",
+         f"codex mcp add pitstop --url {address}"),
+        ("VS Code, Cursor and others", "Add a remote (HTTP) MCP server with the address. If an app "
+                                       "only takes a command, use this one.",
+         f"npx mcp-remote {address}"),
+    ]
 
 
 def _when(moment) -> str:
@@ -373,9 +474,9 @@ def connections_page(
             state = "missing"
     return page(
         request, "connections.html", "", user=user, notice=notice, error=error, state=state,
-        address=resource(request),
+        address=resource(request), guides=_guides(resource(request)),
         connections=[{
-            "id": r["id"], "name": client_name(r["client_id"]), "can_write": r["can_write"],
+            "id": r["id"], "app": oauth_clients.label(r["client_id"]), "can_write": r["can_write"],
             "connected": _when(r["connected_at"]), "used": _when(r["last_used_at"]),
         } for r in rows],
     )

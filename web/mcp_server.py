@@ -337,7 +337,8 @@ def _build(can_write: bool):
         server.tool(annotations=annotations)(run)
 
     for fn in READING:
-        register(fn, ToolAnnotations(read_only_hint=True, open_world_hint=False))
+        register(fn, ToolAnnotations(
+            read_only_hint=True, destructive_hint=False, open_world_hint=False))
     for fn, overwrites, repeatable in CHANGING if can_write else ():
         register(fn, ToolAnnotations(read_only_hint=False, destructive_hint=overwrites,
                                      idempotent_hint=repeatable, open_world_hint=False))
@@ -352,7 +353,7 @@ async def _serve(connection: dict[str, Any], scope, receive, send) -> None:
     # answer any request. A serverless host may never run a start-up hook.
     app = server.streamable_http_app(
         stateless_http=True, json_response=True, max_request_body_size=_BODY_MAX,
-        # Origin is checked below. Which hosts reach us is the proxy's business.
+        # Which hosts reach us is the proxy's business, and for Origin see below.
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
     async with app.router.lifespan_context(app):
@@ -368,13 +369,9 @@ class _Endpoint:
             await JSONResponse({"detail": "Not Found"}, 404)(scope, receive, send)
             return
 
-        # A browser names the page that is asking. Assistants do not call from
-        # pages, so only our own and Claude's are let through.
-        allowed = {oauth.origin(request), "https://claude.ai", "https://claude.com"}
-        if any(o not in allowed for o in headers.getlist("origin")):
-            await JSONResponse({"error": "origin not allowed"}, 403)(scope, receive, send)
-            return
-
+        # Origin is not checked, on purpose. That guards servers that trust
+        # whoever can reach them, or a cookie. This one reads neither: without
+        # the key there is nothing here, whichever page or app is calling.
         kind, _, token = headers.get("authorization", "").partition(" ")
         token = token.strip()
         connection, busy = None, JSONResponse(

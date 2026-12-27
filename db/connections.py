@@ -64,12 +64,13 @@ def _issue(cur, connection_id: str, kind: str, life: timedelta, **extra) -> str:
     return secret
 
 
-def _issue_pair(cur, connection_id: str, can_write: bool) -> dict[str, Any]:
+def _issue_pair(cur, connection_id: str, can_write: bool,
+                renewable: bool = True) -> dict[str, Any]:
     cur.execute("DELETE FROM mcp_keys WHERE connection_id = %s AND expires_at < now()",
                 (connection_id,))
     return {
         "access": _issue(cur, connection_id, "access", ACCESS_LIFE),
-        "refresh": _issue(cur, connection_id, "refresh", REFRESH_LIFE),
+        "refresh": _issue(cur, connection_id, "refresh", REFRESH_LIFE) if renewable else None,
         "can_write": can_write,
     }
 
@@ -141,8 +142,23 @@ def exchange(code: str, mode: str, client_id: str, redirect_uri: str,
         return _issue_pair(cur, row["id"], row["can_write"])
 
 
-def refresh(token: str, mode: str, client_id: str) -> Optional[dict[str, Any]]:
+def refresh(token: str, mode: str, client_id: str,
+            rotate: bool = True) -> Optional[dict[str, Any]]:
+    """New tokens for a refresh token. An app that also proves itself with a
+    secret keeps the one it has (`rotate=False`), with its time extended:
+    copying it is no use without the secret, and Google asks for this."""
     with _cursor() as cur:
+        if not rotate:
+            cur.execute(f"SELECT c.id, c.can_write {_LIVE} AND c.client_id = %(client)s "
+                        "AND k.expires_at > now() FOR UPDATE OF c",
+                        {"hash": _hash(token), "kind": "refresh", "mode": mode,
+                         "client": client_id})
+            row = cur.fetchone()
+            if not row:
+                return None
+            cur.execute("UPDATE mcp_keys SET expires_at = now() + %s WHERE hash = %s",
+                        (REFRESH_LIFE, _hash(token)))
+            return _issue_pair(cur, row["id"], row["can_write"], renewable=False)
         row = _claim(cur, token, "refresh", mode, client_id)
         return row and _issue_pair(cur, row["id"], row["can_write"])
 
